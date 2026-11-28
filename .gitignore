@@ -48,3 +48,10 @@ config.toml
 # React frontend (Vite)
 frontend/node_modules/
 frontend/dist/
+
+# Local prod compose overlay (host-specific ${HOME} path; the public
+# compose.yml is enough for users).
+compose.prod.yml
+
+# Scratch: probe scripts, benchmark output, memory profiles, promo drafts.
+out/

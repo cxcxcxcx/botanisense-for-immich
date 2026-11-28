@@ -16,9 +16,16 @@
 
 export type ThumbSize = 'preview' | 'thumbnail' | 'fullsize';
 
-export function thumbUrl(aid: string, size?: ThumbSize): string {
+// Default to `thumbnail`. The previous default was Immich's `preview`
+// (~1440px, 400–700 KB), and every caller that forgot the size argument
+// silently paid that: the Level-1 species list pulled 50 MB for 108
+// cards, and the 32×32 "related clusters" chips pulled 686 KB each.
+// Card grids want ~250px, so make the safe choice the default and force
+// the few large-image callers (the asset-detail modal) to ask for
+// `preview` explicitly.
+export function thumbUrl(aid: string, size: ThumbSize = 'thumbnail'): string {
   const enc = encodeURIComponent(aid);
-  return size ? `/thumb/${enc}?size=${size}` : `/thumb/${enc}`;
+  return `/thumb/${enc}?size=${size}`;
 }
 
 // Build a /api/knn/ref-thumb URL for a KNN neighbor's reference photo.
