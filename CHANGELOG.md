@@ -6,6 +6,27 @@ and the project does **not** follow Semantic Versioning until v1.0.
 
 ## Unreleased
 
+## 0.2.1 — 2026-11-28
+
+### Fixed
+
+- **Non-English and junk common names.** BioCLIP-2's label table
+  carries one vernacular name per species, pooled from many sources;
+  about 5,000 plant and fungus names are Swedish or Danish
+  ("hortensia", "krypros", "sommarbegonia") or placeholders
+  ("plants"), and they became cluster titles — on a 20k-photo library,
+  the Bigleaf hydrangea cluster was called "hortensia" and a viola
+  cluster "bukettviol". A generated table (`common_name_fixes.json`,
+  built by `scripts/build_common_name_fixes.py`) now cleans them:
+  a lowercase name is kept, capitalised, only if every word appears
+  in the table's own English names; otherwise the scientific name is
+  shown. About 50 hand-checked overrides cover common garden plants
+  whose upstream name is non-English, vague ("oak", "ash") or wrong
+  (Salix nigra "willow oak" → Black willow). New predictions are
+  cleaned on write; existing ones are rewritten once on the first boot
+  of this version (~1 s for 22k rows), and cluster names recompute.
+  No re-run needed.
+
 ### Changed
 
 - **Browsing downloads far less data.** Every image was already lazy

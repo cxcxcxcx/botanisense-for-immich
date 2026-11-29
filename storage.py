@@ -52,6 +52,7 @@ from typing import Iterable
 
 import numpy as np
 
+import common_names
 import map_clusters
 
 _log = logging.getLogger(__name__)
@@ -424,6 +425,50 @@ def init_db(path: str | Path) -> None:
             "ON assets(has_person) WHERE has_person IS NOT NULL"
         )
         conn.commit()
+        _apply_common_name_fixes(conn)
+
+
+_COMMON_NAME_FIXES_KEY = "common_name_fixes"
+
+
+def _apply_common_name_fixes(conn: sqlite3.Connection) -> None:
+    """Rewrite stored common names with common_names.fixes() once per
+    version of the fixes table. Rows written since then are cleaned on
+    insert (replace_predictions / replace_bbox_predictions); this
+    catches rows written before the table existed or changed. Cached
+    cluster names are dropped so they recompute from the fixed rows."""
+    version = common_names.fixes_version()
+    if not version:
+        return
+    done = get_album_meta(conn, _COMMON_NAME_FIXES_KEY) or {}
+    if done.get("version") == version:
+        return
+    conn.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS _cn_fix "
+        "(species TEXT, raw TEXT, fixed TEXT, PRIMARY KEY (species, raw))"
+    )
+    conn.execute("DELETE FROM _cn_fix")
+    conn.executemany(
+        "INSERT INTO _cn_fix VALUES (?, ?, ?)",
+        [(sp, raw, fixed) for sp, (raw, fixed) in common_names.fixes().items()],
+    )
+    changed = 0
+    for table in ("predictions", "bbox_predictions"):
+        cur = conn.execute(
+            f"""
+            UPDATE {table} SET common_name = f.fixed
+            FROM _cn_fix f
+            WHERE {table}.species = f.species AND {table}.common_name = f.raw
+            """
+        )
+        changed += cur.rowcount
+    conn.execute("DROP TABLE _cn_fix")
+    if changed:
+        conn.execute("DELETE FROM cluster_names")
+        conn.execute("DELETE FROM bbox_cluster_names")
+    conn.commit()
+    set_album_meta(conn, _COMMON_NAME_FIXES_KEY, {"version": version, "rows": changed})
+    _log.info("common-name fixes %s applied to %d stored rows", version, changed)
 
 
 @contextmanager
@@ -1657,7 +1702,7 @@ def replace_predictions(
                 rank,
                 i,
                 r.get("species", "?"),
-                r.get("common_name", ""),
+                common_names.clean(r.get("species"), r.get("common_name", "")),
                 float(r.get("score", 0.0)),
                 r.get("kingdom", ""),
                 r.get("family", ""),
@@ -2517,7 +2562,7 @@ def replace_bbox_predictions(
                 rank,
                 i,
                 r.get("species", "?"),
-                r.get("common_name", ""),
+                common_names.clean(r.get("species"), r.get("common_name", "")),
                 float(r.get("score", 0.0)),
                 r.get("kingdom", ""),
                 r.get("family", ""),

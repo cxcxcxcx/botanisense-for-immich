@@ -1,0 +1,7 @@
+{
+  "_comment": "Shots for scripts/screenshots.mjs. cluster_id values come from the box-cluster fit and change after a refit — look them up in /api/bbox-clusters (e.g. the Camellia cluster) before re-shooting.",
+  "shots": [
+    { "name": "browse-clusters", "path": "/?group_by=cluster#browse" },
+    { "name": "cluster-grid", "path": "/?cluster_id=1#browse/content" }
+  ]
+}

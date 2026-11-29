@@ -13,10 +13,13 @@
 ![Cluster cards: a grid of plant groups named Camellia, Wisteria, Sunflower, Lotus, Saguaro…](docs/images/browse-clusters.jpg)
 
 A self-hosted companion to [Immich](https://immich.app): it finds the
-plant photos in your library, identifies the species with
-[BioCLIP-2](https://arxiv.org/abs/2311.18803), and groups them into
-auto-named **cluster cards** — each cover is the most representative
-*person-free* photo in the group.
+plant photos in your library, boxes every plant in them (a balcony of
+pots gives one box per pot), suggests a species for each with
+[BioCLIP-2](https://arxiv.org/abs/2311.18803), and groups similar
+plants into auto-named **cluster cards** — each cover is the most
+representative *person-free* photo in the group. Species names are
+suggestions: common plants usually come out right at the genus level,
+cultivars and look-alikes often don't.
 
 Click a card for its photo grid — every image tagged with the top
 species prediction and confidence, with a strip of related clusters
@@ -57,7 +60,7 @@ Don't want to build locally? Uncomment the `image:` line in
 the web UI? Set `IMMICH_BASE_URL` / `IMMICH_API_KEY` in `compose.yml`
 or a `.env` file instead — environment variables pin the connection.
 
-The image contains the backend and the built web UI (~2.5 GB; CPU-only
+The image contains the backend and the built web UI (~2.2 GB; CPU-only
 torch). BioCLIP-2 downloads into `./data/` on the first pipeline run
 (needs ~7 GB free RAM while it runs — see [Prerequisites](#prerequisites)).
 To enable the optional KNN reclassification, see
@@ -145,8 +148,12 @@ scripts/macos/install_launchd.sh --uninstall   # stop + remove
   own. The person boxes drive the per-asset `has_person` flag (a
   filter and the "with/without people" album-sync toggle). See
   [docs/detector_backends.md](docs/detector_backends.md).
-- **HDBSCAN clustering** of BioCLIP embeddings for browse-level
-  organisation; auto-refit on library growth.
+- **Box clusters.** Every plant box is embedded once and clustered
+  (FAISS kNN → HDBSCAN → merge → rescue), with a whole-photo fallback
+  for plant photos without a usable box; a photo with several plants
+  appears in several clusters. Clusters are named from the majority of
+  their members' suggestions, and click-a-box finds similar plants
+  across the library.
 - **Map view — places, not trips.** Geotagged photos are grouped by
   distance alone (150 m venues or 1 km areas) and plotted on an
   OpenStreetMap/Leaflet map. The same park visited across months stays
@@ -158,8 +165,9 @@ scripts/macos/install_launchd.sh --uninstall   # stop + remove
   accurate in the current setup and memory-hungry); see
   [KNN reclassification](#knn-reclassification-debug-tool-not-recommended).
 - **Immich album sync.** Sync photos matching a Plantae or Fungi
-  threshold as smart albums; per-cluster album sync (beta); bulk
-  remove.
+  threshold as smart albums, with or without people. (Per-cluster
+  albums were removed in 0.2.0; ones an older version created can
+  still be listed and deleted.)
 - **FastAPI backend + React/Vite SPA.** Live SSE pipeline progress,
   per-job status panels, dark theme, mobile-responsive.
 
@@ -246,7 +254,7 @@ shines. Below ~1 000 photos the run-once latency dominates; above
   detector is unloaded before BioCLIP loads). The web server itself
   stays at ~250 MB idle and peaks around 0.8 GB while a cluster page
   loads its crops.
-- **~10 GB free disk**: ~2.5 GB for the Docker image, ~4.3 GB for the
+- **~10 GB free disk**: ~2.2 GB for the Docker image, ~4.3 GB for the
   BioCLIP-2 artifacts (model weights + species label table, downloaded
   on first run into `data/huggingface/`), and the SQLite state DB
   (hundreds of MB at ~17 000 photos). Add ~20 GB if you opt into the
@@ -368,10 +376,15 @@ status, logs) is fetched per-component, with one SSE connection
 - **Single-user, no auth.** Suitable for self-hosted LAN use. Don't
   expose the port to the public internet without adding auth in front
   (reverse proxy with basic-auth is a workable minimum).
-- **Cluster sync is beta.** Per-cluster `Delete` and bulk `Remove
-  synced clusters` always delete the Immich album alongside the local
-  mapping (no orphans). Cluster titles may go stale after a cluster
-  rename — re-sync to refresh.
+- **Species names are suggestions.** BioCLIP-2 runs zero-shot on your
+  own photos; common plants are usually right at the genus level,
+  garden cultivars and look-alike species often aren't. Some clusters
+  mix several plants and are named "Mixed" or "A & B".
+- **Common names are BioCLIP-2's, cleaned.** Its label table has one
+  vernacular name per species from mixed sources; non-English ones are
+  dropped in favour of the scientific name, and a short hand-checked
+  list is overridden (`common_name_fixes.json`, built by
+  `scripts/build_common_name_fixes.py`).
 - **KNN reclassification is opt-in.** Without an index (downloaded
   official, ~20 GB, or self-built — see
   [KNN reclassification](#knn-reclassification-debug-tool-not-recommended)), only

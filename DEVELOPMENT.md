@@ -140,6 +140,26 @@ E2E_FAKE_IMMICH_URL=http://host.docker.internal:2284 \
 docker rm -f bs-e2e
 ```
 
+## Screenshots (README / promo)
+
+`scripts/screenshots.mjs` drives headless Chrome over raw CDP (Node ≥ 22,
+no npm deps) against a running instance with a real library and saves
+1600×1000 JPEGs — the size of the README images:
+
+```bash
+node scripts/screenshots.mjs                     # shots in scripts/screenshots.json → out/screenshots/
+node scripts/screenshots.mjs --only cluster-grid --base http://127.0.0.1:8765
+node scripts/screenshots.mjs --shot 'tulips=/?cluster_id=2#browse/content'
+```
+
+Each shot is a URL path (`/?group_by=cluster#browse` for the cluster
+cards, `/?cluster_id=N#browse/content` for one cluster) plus optional
+`actions` (`click` a CSS selector, `wait` ms, `eval` JS). Cluster ids
+change after a box-cluster refit — look them up in `/api/bbox-clusters`
+first. Review the files in `out/screenshots/`, then copy the keepers
+into `docs/images/`. Set `CHROME=` if Chrome isn't at
+`/usr/bin/google-chrome-stable`.
+
 ## Production-ish build
 
 ```bash
