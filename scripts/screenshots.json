@@ -1,7 +1,43 @@
 {
-  "_comment": "Shots for scripts/screenshots.mjs. cluster_id values come from the box-cluster fit and change after a refit — look them up in /api/bbox-clusters (e.g. the Camellia cluster) before re-shooting.",
+  "_comment": "Shots for scripts/screenshots.mjs; names match docs/images/. cluster_id values come from the box-cluster fit and change after a refit — look them up in /api/bbox-clusters (Common Sunflower; the crowded photo's cluster) before re-shooting. crowded-photo opens the asset detail of a succulent-collection shot by clicking its card (matched on file name). Keep people out of public screenshots: check every card in the frame. cluster-grid is cropped to the first row (height 482) because later rows of the sunflower cluster show people.",
   "shots": [
-    { "name": "browse-clusters", "path": "/?group_by=cluster#browse" },
-    { "name": "cluster-grid", "path": "/?cluster_id=1#browse/content" }
+    {
+      "name": "browse-clusters",
+      "path": "/?group_by=cluster#browse",
+      "localStorage": {
+        "plantae-legend-dismissed": "1",
+        "botanisense:theme": "light"
+      }
+    },
+    {
+      "name": "cluster-grid",
+      "path": "/?cluster_id=27#browse/content",
+      "localStorage": {
+        "plantae-legend-dismissed": "1",
+        "botanisense:theme": "light"
+      },
+      "actions": [
+        {
+          "wait": 4000
+        }
+      ],
+      "height": 482
+    },
+    {
+      "name": "crowded-photo",
+      "path": "/?cluster_id=156#browse/content",
+      "localStorage": {
+        "plantae-legend-dismissed": "1",
+        "botanisense:theme": "light"
+      },
+      "actions": [
+        {
+          "click": "button[title*=\"20260822_082238.jpg\"]"
+        },
+        {
+          "wait": 2500
+        }
+      ]
+    }
   ]
 }

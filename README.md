@@ -10,7 +10,7 @@
 [![Immich compat ≥ 1.111](https://img.shields.io/badge/Immich-%E2%89%A5%201.111-blue)](https://immich.app)
 [![Python ≥ 3.10](https://img.shields.io/badge/Python-%E2%89%A5%203.10-blue)](https://www.python.org)
 
-![Cluster cards: a grid of plant groups named Camellia, Wisteria, Sunflower, Lotus, Saguaro…](docs/images/browse-clusters.jpg)
+![Cluster cards: a grid of plant groups named Acer, Camellia, Garden tulip, Prunus, Rhododendron, Rosa, Wisteria, Lavender, Bigleaf hydrangea…](docs/images/browse-clusters.jpg)
 
 A self-hosted companion to [Immich](https://immich.app): it finds the
 plant photos in your library, boxes every plant in them (a balcony of
@@ -25,7 +25,7 @@ Click a card for its photo grid — every image tagged with the top
 species prediction and confidence, with a strip of related clusters
 on top:
 
-![Inside a Camellia cluster: a grid of camellia photos labeled Camellia japonica with confidence scores](docs/images/cluster-grid.jpg)
+![Inside the Common Sunflower cluster: sunflower photos with a box around each plant, confidence scores, and a strip of related clusters](docs/images/cluster-grid.jpg)
 
 The same browse levels exist for **species, genus, and family**, plus
 a map of where you took them, a global search, and smart-album sync

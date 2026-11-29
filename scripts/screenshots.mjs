@@ -9,6 +9,8 @@
 //   node scripts/screenshots.mjs --shot 'tulips=/?cluster_id=2#browse/content'
 //
 // Each shot in the spec: { name, path, width?, height?, scale?, quality?,
+//   localStorage?: { key: value } (seeded before the page loads, e.g.
+//   "plantae-legend-dismissed": "1", "botanisense:theme": "dark"),
 //   actions?: [{ click: "<css selector>" } | { wait: ms } | { eval: "<js>" }] }
 // Output: <out>/<name>.jpg (default out/screenshots/, so you can review
 // before copying over docs/images/). Viewport defaults to 1600x1000 —
@@ -129,6 +131,11 @@ async function shoot(c, shot, opts) {
     console.warn(`  ${shot.name}: page did not settle in ${opts.timeout} ms, capturing anyway`);
   };
 
+  if (shot.localStorage) {
+    await s('Page.addScriptToEvaluateOnNewDocument', {
+      source: `for (const [k, v] of Object.entries(${JSON.stringify(shot.localStorage)})) localStorage.setItem(k, v);`,
+    });
+  }
   await s('Page.navigate', { url: opts.base + shot.path });
   await settle();
   for (const act of shot.actions ?? []) {
