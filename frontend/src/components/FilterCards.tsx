@@ -50,6 +50,10 @@ interface Card {
 
 const SORT_KEY = (g: GroupBy) => `filtercards:sort:${g}`;
 
+// Views whose cards come from the taxonomy summary (vs the cluster /
+// super-group endpoints). Only these need `include_taxonomy=1`.
+const TAXONOMY_GROUPS = new Set<GroupBy>(['species', 'genus', 'family']);
+
 function readSort(g: GroupBy): CardSort {
   const v = localStorage.getItem(SORT_KEY(g));
   return v === 'alpha' || v === 'id' || v === 'latest' ? v : 'size';
@@ -163,9 +167,20 @@ export function FilterCards() {
   // BOTH the cluster view AND the taxonomy view (the previous behavior
   // only fetched it for taxonomy, which made the cluster "all" tile
   // sum local card counts and quietly disagree with the grid).
+  //
+  // `include_taxonomy` is set only when a taxonomy chip is active — this
+  // is the one place that renders the summary. The cluster/super-group
+  // views read their cards from /api/bbox-clusters and /api/cluster-groups,
+  // so asking for 2.6 MB of species data there is pure waste.
   useEffect(() => {
     let cancelled = false;
-    getResults({ page: 0, page_size: 1, plantae: filters.plantae })
+    const needsTaxonomy = TAXONOMY_GROUPS.has(filters.group_by);
+    getResults({
+      page: 0,
+      page_size: 1,
+      plantae: filters.plantae,
+      include_taxonomy: needsTaxonomy,
+    })
       .then(r => { if (!cancelled) setResultsData(r); })
       .catch(() => {});
     return () => { cancelled = true; };

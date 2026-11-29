@@ -301,6 +301,15 @@ _RESULTS_CACHE_RUNNING_TTL = 10.0
 _results_cache: "OrderedDict[str, tuple[dict, float]]" = OrderedDict()
 _results_lock = threading.Lock()
 
+# The whole-library taxonomy summary (species/genus/family cards). It is
+# ~2.6 MB of JSON and depends only on the plantae tier, so it gets its
+# own one-slot-per-tier memo instead of riding inside every cached
+# /api/results entry. _invalidate_taxonomy_cache() runs on the same
+# events that invalidate results.
+_TAXONOMY_UNSET = object()
+_taxonomy_cache: dict[str | None, dict] = {}
+_taxonomy_cache_lock = threading.Lock()
+
 
 # Same idea for /api/clusters: cache the full payload per filter combo.
 # The result depends only on (plantae, plantae_green, plantae_yellow)
@@ -476,6 +485,18 @@ def _invalidate_results_cache(prefix: str = "all:") -> None:
             for k in list(_results_cache):
                 if k.startswith("map:"):
                     _results_cache.pop(k, None)
+    # Separate lock, taken AFTER releasing _results_lock: the two are
+    # never held together, so no lock-order question can arise.
+    _invalidate_taxonomy_cache()
+
+
+def _invalidate_taxonomy_cache() -> None:
+    """Drop the memoized taxonomy summary. Callers are the same events
+    that invalidate the results cache — anything that can change which
+    taxa exist or how many assets they hold."""
+    with _taxonomy_cache_lock:
+        _taxonomy_cache.clear()
+
 
 # Pipeline runs execute in a child process so BioCLIP's ~5.5 GB resident
 # memory never lives in uvicorn. The child writes status to a JSON file
@@ -771,7 +792,7 @@ def _serialize_global(
     results: list[dict],
     *,
     pagination: dict,
-    taxonomy: dict,
+    taxonomy: dict | None = None,
 ) -> dict:
     """Serialize the global (no-run) results payload. run_id/query/etc.
     are not relevant — the data is the union of all runs."""
@@ -782,7 +803,7 @@ def _serialize_global(
         "plantae_yellow": PLANTAE_YELLOW,
         "results": results,
         "pagination": pagination,
-        "taxonomy": taxonomy,
+        "taxonomy": taxonomy or {},
     }
 
 async def _start_run(query: str, n_samples: int, top_k: int,
@@ -1275,6 +1296,34 @@ async def _cluster_display_name(cluster_id: int) -> str:
         for r in (await _clusters_payload(None)).get("clusters", [])
     }
     return (by_id.get(cluster_id) or {}).get("name") or ""
+
+
+async def _taxonomy_payload(plantae: str | None) -> dict:
+    """Whole-library species/genus/family summary for the Level-1 cards.
+
+    Only one plantae tier is ever active, so a one-slot memo is enough;
+    _invalidate_results_cache() drops it on a pipeline write. Kept out
+    of the /api/results LRU cache because it does not vary by page or
+    filter and it is 100x the size of a page of results.
+    """
+    with _taxonomy_cache_lock:
+        hit = _taxonomy_cache.get(plantae, _TAXONOMY_UNSET)
+    if hit is not _TAXONOMY_UNSET:
+        return hit  # type: ignore[return-value]
+
+    def _build() -> dict:
+        with storage.connect(DB_PATH) as conn:
+            return storage.get_global_taxonomy_summary(
+                conn,
+                plantae=plantae,
+                plantae_green=PLANTAE_GREEN,
+                plantae_yellow=PLANTAE_YELLOW,
+            )
+
+    payload = await asyncio.to_thread(_build)
+    with _taxonomy_cache_lock:
+        _taxonomy_cache[plantae] = payload
+    return payload
 
 
 async def _cluster_similarity_index() -> tuple[list[int], "np.ndarray"]:
@@ -2547,6 +2596,15 @@ async def get_results(
     # Grid.sortRows. 'rank' remains in the pattern for users who
     # explicitly ask for Immich's search rank.
     sort: str = Query(default="time", pattern="^(rank|time|added)$"),
+    # Include the whole-library species/genus/family summary. It is
+    # ~2.6 MB of JSON (459 KB gzipped) and only the Level-1 filter cards
+    # render it, but it used to ride on EVERY response — including the
+    # `page_size=1` "how many photos are there" probes in Welcome and
+    # FilterCards, which downloaded it three times on first paint.
+    # Opt-in now, and never stored in the results cache (it does not
+    # depend on page/filter, so caching it per filter combination just
+    # multiplied it across cache entries).
+    include_taxonomy: bool = Query(default=False),
 ) -> dict:
     """Return a paginated slice of every indexed asset. The `run` param
     was dropped — the view is now global so the cluster / taxonomy pills
@@ -2622,6 +2680,7 @@ async def get_results(
             "total": total_assets,
             "total_pages": (total_reps + page_size - 1) // page_size if total_reps else 0,
         }
+        payload["taxonomy"] = await _taxonomy_payload(plantae) if include_taxonomy else {}
         if cluster_id is not None:
             payload["cluster_name"] = await _cluster_display_name(cluster_id)
         return payload
@@ -2725,12 +2784,6 @@ async def get_results(
                 near_lng=near_lng,
                 near_radius_m=near_radius,
             )
-            taxonomy = storage.get_global_taxonomy_summary(
-                conn,
-                plantae=plantae,
-                plantae_green=PLANTAE_GREEN,
-                plantae_yellow=PLANTAE_YELLOW,
-            )
             if total_assets == 0:
                 return {"error": "no assets match this filter", "results": []}, results
             # Server-side time sort. Without this, the client-side sortRows()
@@ -2765,7 +2818,10 @@ async def get_results(
                     "total": total_assets,
                     "total_pages": (total_reps + page_size - 1) // page_size if total_reps else 0,
                 },
-                taxonomy=taxonomy,
+                # Attached below, AFTER the cache write — the summary does
+                # not depend on page/filter, so caching it per filter
+                # combination just multiplied 2.6 MB across cache entries.
+                taxonomy=None,
             )
         return payload, results
 
@@ -2781,6 +2837,9 @@ async def get_results(
         full_payload = dict(payload)
         full_payload["results"] = results
         _results_cache_put(cache_key, full_payload)
+    # Taxonomy is per-request, not per-cache-entry: only the Level-1
+    # filter cards ask for it, and they ask once per plantae tier.
+    payload["taxonomy"] = await _taxonomy_payload(plantae) if include_taxonomy else {}
     return payload
 
 

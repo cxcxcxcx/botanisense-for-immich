@@ -4,6 +4,35 @@ All notable changes to BotaniSense for Immich are documented here.
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/),
 and the project does **not** follow Semantic Versioning until v1.0.
 
+## Unreleased
+
+### Changed
+
+- **Browsing downloads far less data.** Every image was already lazy
+  (`loading="lazy"`; a 5,320-card species list issues 109 requests, not
+  5,320), but two payload bugs made each of those requests expensive:
+  - `/thumb` defaults to Immich's `preview` (~1440 px, 400–700 KB).
+    The taxonomy cards and the related-cluster chips omitted the size
+    argument, so cards drawn at ~250 px and 32×32 avatars pulled full
+    previews. The default is now `thumbnail`; only the photo-detail
+    modal asks for a preview explicitly. Species list: 50.3 → 2.6 MB.
+  - The species/genus/family summary (~2.6 MB of JSON, 459 KB
+    gzipped) rode on **every** `/api/results` response and was copied
+    into each cached (filter, sort) entry. Only the Level-1 filter
+    cards render it, so it is now opt-in via `include_taxonomy=1`
+    and memoized separately from the results cache. The `page_size=1`
+    "how many photos" probes went from 459 KB to 899 bytes; the first
+    browse page went from ~4.0 to ~3.2 MB, and the cluster detail
+    from 8.5 to 3.4 MB.
+
+  Both matter most over a VPN (Tailscale) or a phone connection.
+
+- **Cluster detail remembers its sort.** The Level-2 sort was a plain
+  component state, so every cluster opened at "ID confidence ↓".
+  It is now a per-browser preference (`localStorage`, not the URL — a
+  shared link shouldn't carry your private ordering). The Level-1 card
+  list already persisted one sort per group chip.
+
 ## 0.2.0 — 2026-11-27
 
 ### Features

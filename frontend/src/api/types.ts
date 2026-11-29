@@ -509,6 +509,13 @@ export interface ResultsQuery {
   near_lat?: number | undefined;
   near_lng?: number | undefined;
   near_radius?: number | undefined;
+  // Opt in to the whole-library species/genus/family summary. It is
+  // ~2.6 MB of JSON (459 KB gzipped) and only the Level-1 filter cards
+  // render it, so the server leaves it out unless asked. Every other
+  // caller (the grid, the map, the "how many photos" probes) must NOT
+  // set this — that was 3 redundant copies of the summary on first
+  // paint before it became opt-in.
+  include_taxonomy?: boolean | undefined;
   [k: string]: string | number | boolean | undefined;
 }
 
