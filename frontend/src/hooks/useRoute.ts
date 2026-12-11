@@ -31,7 +31,9 @@ export function parseHashRoute(hash: string = window.location.hash): View {
   const h = hash.replace(/^#/, '').trim();
   if (h === 'run') return 'run';
   if (h === 'map') return 'map';
-  if (BOTANISENSE_ENABLED && h === 'botanisense') return 'botanisense';
+  // #botanisense = diary shelf, #botanisense/<tagId> = one diary,
+  // #botanisense/all = every entry (the page reads the sub-path itself).
+  if (BOTANISENSE_ENABLED && (h === 'botanisense' || h.startsWith('botanisense/'))) return 'botanisense';
   if (h === 'browse/content' || h === 'browse/content/') return 'browse-content';
   return 'browse-list';
 }

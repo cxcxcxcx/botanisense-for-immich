@@ -233,3 +233,28 @@ export async function importPhotoToBotanisense(
     return body as BotanisenseImportResult;
   });
 }
+
+/**
+ * Ask BotaniSense to (re-)analyze an imported photo in the cloud. The import
+ * stores the local results as a completed analysis; `force` moves it back to
+ * the analysis queue (the official app's retry path), and the old results
+ * stay until the new run writes its own.
+ */
+export async function requestCloudAnalysis(user: User, photoId: string): Promise<string> {
+  return withUserToken(user, async token => {
+    const response = await fetch(`${BOTANISENSE_API_URL}/api/analysis/enqueue`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ docId: photoId, force: true }),
+    });
+    const body = await readJson(response);
+    if (!response.ok) {
+      throw new BotanisenseApiError(
+        response.status,
+        errorMessage(body, `Cloud analysis request failed (HTTP ${response.status})`),
+        body,
+      );
+    }
+    return String((body as { status?: string } | null)?.status ?? '');
+  });
+}

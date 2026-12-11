@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { getAsset, reclassifyBbox, reclassify, getConfig, getKnnStatus } from '../api/endpoints';
 import type { KnnStatus } from '../api/types';
 import type { AssetDetail as AssetDetailType } from '../api/types';
@@ -13,6 +13,10 @@ import { useApp } from '../state/AppContext';
 import { useToasts } from './ToastProvider';
 import { formatPct } from '../lib/format';
 import { copyTextOrSelect } from '../lib/clipboard';
+import { BOTANISENSE_ENABLED } from '../lib/features';
+
+// Compiled out (with firebase) unless the BotaniSense build switch is on.
+const DiaryAddBlock = BOTANISENSE_ENABLED ? lazy(() => import('./DiaryAddBlock')) : null;
 
 interface Props {
   assetId: string;
@@ -319,6 +323,12 @@ export function AssetDetail({ assetId }: Props) {
           </a>
         )}
       </div>
+
+      {DiaryAddBlock && (
+        <Suspense fallback={null}>
+          <DiaryAddBlock assetIds={[data.asset_id]} detail={data} />
+        </Suspense>
+      )}
 
       {/* Asset ID + Copy ID — monospace ID truncates, copy button
           flips to a checkmark for 1.5s after a successful write. */}
