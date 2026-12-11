@@ -330,6 +330,18 @@ class ImmichClient:
         r.raise_for_status()
         return r.content
 
+    def search_metadata(self, body: dict[str, Any]) -> list[dict]:
+        """POST /api/search/metadata — one page of asset items (takenAfter /
+        takenBefore / originalFileName / type / size ...)."""
+        r = self._client.post("/api/search/metadata", json=body)
+        r.raise_for_status()
+        return ((r.json() or {}).get("assets") or {}).get("items") or []
+
+    def thumbnail(self, asset_id: str, size: str = "preview") -> bytes:
+        r = self._client.get(f"/api/assets/{asset_id}/thumbnail", params={"size": size})
+        r.raise_for_status()
+        return r.content
+
     # ---- album management -----------------------------------------------
 
     def create_album(self, *, name: str, description: str = "") -> dict:

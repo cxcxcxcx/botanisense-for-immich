@@ -41,6 +41,7 @@ rows are overwritten on the next pass for that asset.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -374,6 +375,43 @@ CREATE TABLE IF NOT EXISTS bbox_clusterer_state (
   model_version     TEXT,
   fitted_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- BotaniSense cloud photo -> Immich asset (diary_match.match_photo).
+-- asset_ids holds every copy of the same photo (HEIC+JPG, re-imports) as
+-- a JSON list; asset_id is the primary one. Not keyed to the assets
+-- table: the match is against the whole Immich library, most of which
+-- the pipeline never scanned. method 's0' = verified with the cloud
+-- vector, 'heuristic' = time/filename only (redone once a vector exists).
+CREATE TABLE IF NOT EXISTS botanisense_links (
+  cloud_photo_id TEXT PRIMARY KEY,
+  status         TEXT NOT NULL,          -- matched | ambiguous | none
+  method         TEXT NOT NULL,          -- s0 | heuristic
+  asset_id       TEXT,
+  asset_ids      TEXT NOT NULL DEFAULT '[]',
+  score          REAL,
+  candidates     TEXT NOT NULL DEFAULT '[]',
+  matched_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  -- What the cloud knows about the photo: its file name (often an Android
+  -- MediaStore id), capture time, and BioCLIP-Mobile vector. The vector
+  -- seeds the same-plant search when the library copy isn't scanned.
+  cloud_name          TEXT,
+  cloud_captured_at   TEXT,
+  cloud_model_version TEXT,
+  cloud_vector        BLOB
+);
+CREATE INDEX IF NOT EXISTS idx_botanisense_links_asset ON botanisense_links(asset_id);
+
+-- BioCLIP-Mobile (S0) whole-photo vectors of library assets: the space the
+-- phones and the BotaniSense cloud use, so a cloud photo's own vector can
+-- search the library directly. Filled as a side effect of diary matching
+-- and by scripts/s0_index_backfill.py. Separate from `embeddings` (teacher
+-- space); never compare across the two.
+CREATE TABLE IF NOT EXISTS s0_embeddings (
+  asset_id      TEXT PRIMARY KEY,
+  model_version TEXT NOT NULL,
+  vector        BLOB NOT NULL,
+  computed_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -409,6 +447,10 @@ def init_db(path: str | Path) -> None:
             # bbox_embeddings model_version the box clusters were fit
             # on; every cluster-side bbox_embeddings read filters to it.
             ("ALTER TABLE bbox_clusterer_state ADD COLUMN model_version TEXT", "model_version"),
+            ("ALTER TABLE botanisense_links ADD COLUMN cloud_name TEXT", "cloud_name"),
+            ("ALTER TABLE botanisense_links ADD COLUMN cloud_captured_at TEXT", "cloud_captured_at"),
+            ("ALTER TABLE botanisense_links ADD COLUMN cloud_model_version TEXT", "cloud_model_version"),
+            ("ALTER TABLE botanisense_links ADD COLUMN cloud_vector BLOB", "cloud_vector"),
         ]:
             try:
                 conn.execute(stmt)
@@ -2702,43 +2744,60 @@ def _bbox_index(conn: sqlite3.Connection, model_version: str, include_photos: bo
         if _BBOX_INDEX_KEY == key and _BBOX_INDEX_CACHE is not None:
             return _BBOX_INDEX_CACHE
 
+    # Rows stream straight into one preallocated float32 matrix. The old
+    # fetchall -> per-row copies -> vstack -> normalized copy path held the
+    # vectors ~4x at peak (1.67 GB for a 376 MB matrix on the prod DB, and
+    # glibc kept RSS at 1.2 GB afterwards); this one peaks at the matrix
+    # plus one row.
+    #
     # Join detections so an orphan bbox_embeddings row (shouldn't happen
     # with the FK, but old DBs may have one) is never indexed without a
     # source asset.
-    box_rows = conn.execute(
-        """
-        SELECT e.detection_id, e.vector, d.asset_id
+    box_sql = """
         FROM bbox_embeddings e
         JOIN detections d ON d.id = e.detection_id
-        WHERE e.model_version = ?
-        """,
-        (model_version,),
-    ).fetchall()
-    box_ids: list[tuple[str, int | str]] = []
-    box_vecs: list[np.ndarray] = []
-    box_asset_ids: list[str] = []
-    for row in box_rows:
-        vec = np.frombuffer(row["vector"], dtype="<f4")
-        if vec.size == 768:
-            box_ids.append(("box", int(row["detection_id"])))
-            box_vecs.append(vec.copy())
-            box_asset_ids.append(str(row["asset_id"]))
+        WHERE e.model_version = ? AND e.dim = 768
+    """
+    n_box = int(conn.execute(f"SELECT COUNT(*) {box_sql}", (model_version,)).fetchone()[0])
+    n_photo = 0
+    if include_photos and n_box:
+        n_photo = int(conn.execute("SELECT COUNT(*) FROM embeddings WHERE dim = 768").fetchone()[0])
 
-    photo_ids: list[tuple[str, int | str]] = []
-    photo_vecs: list[np.ndarray] = []
-    photo_asset_ids: list[str] = []
-    if include_photos and box_vecs:
-        asset_ids, photo_matrix = all_embeddings(conn)
-        if photo_matrix.size and photo_matrix.shape[1] == 768:
-            for i, asset_id in enumerate(asset_ids):
-                photo_ids.append(("photo", asset_id))
-                photo_vecs.append(photo_matrix[i])
-                photo_asset_ids.append(str(asset_id))
+    matrix = np.empty((n_box + n_photo, 768), dtype=np.float32)
+    ids: list[tuple[str, int | str]] = []
+    asset_by_pos: list[str] = []
+    n = 0
+    for row in conn.execute(
+        f"SELECT e.detection_id, e.vector, d.asset_id {box_sql}", (model_version,)
+    ):
+        if n >= n_box:
+            break  # rows added since the count; the next mtime key rebuilds
+        vec = np.frombuffer(row[1], dtype="<f4")
+        if vec.size != 768:
+            continue
+        matrix[n] = vec
+        ids.append(("box", int(row[0])))
+        asset_by_pos.append(str(row[2]))
+        n += 1
+    n_box_rows = n
+    if n_photo:
+        for row in conn.execute(
+            "SELECT asset_id, vector FROM embeddings WHERE dim = 768 ORDER BY asset_id"
+        ):
+            if n >= n_box_rows + n_photo:
+                break
+            vec = np.frombuffer(row[1], dtype="<f4")
+            if vec.size != 768:
+                continue
+            matrix[n] = vec
+            ids.append(("photo", row[0]))
+            asset_by_pos.append(str(row[0]))
+            n += 1
+    if n < len(matrix):
+        matrix = matrix[:n].copy()
 
-    ids = box_ids + photo_ids
-    asset_by_pos = box_asset_ids + photo_asset_ids
     asset_box_counts: dict[str, int] = {}
-    for aid in box_asset_ids:
+    for aid in asset_by_pos[:n_box_rows]:
         asset_box_counts[aid] = asset_box_counts.get(aid, 0) + 1
 
     if not ids:
@@ -2750,9 +2809,10 @@ def _bbox_index(conn: sqlite3.Connection, model_version: str, include_photos: bo
             "asset_box_counts": {},
         }
     else:
-        matrix = np.vstack(box_vecs + photo_vecs).astype(np.float32, copy=False)
-        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-        matrix = matrix / np.maximum(norms, 1e-12)
+        # In place, in slices: a full-matrix temporary would double the peak.
+        for start in range(0, len(matrix), 16384):
+            block = matrix[start:start + 16384]
+            block /= np.maximum(np.linalg.norm(block, axis=1, keepdims=True), 1e-12)
         result = {
             "ids": ids,
             "matrix": matrix,
@@ -5428,3 +5488,152 @@ def get_bbox_cluster_items(
             "total_pages": total_pages,
         },
     }
+
+
+# ---------- BotaniSense diary links -----------------------------------------
+
+
+def upsert_botanisense_link(conn: sqlite3.Connection, link: dict) -> None:
+    """Store one diary_match.match_photo result (keyed by cloud photo id).
+    Optional cloud_* keys carry the cloud photo's name/time/vector."""
+    vec = link.get("cloud_vector")
+    blob = np.asarray(vec, dtype="<f4").tobytes() if vec is not None else None
+    conn.execute(
+        """
+        INSERT INTO botanisense_links
+          (cloud_photo_id, status, method, asset_id, asset_ids, score, candidates, matched_at,
+           cloud_name, cloud_captured_at, cloud_model_version, cloud_vector)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?)
+        ON CONFLICT(cloud_photo_id) DO UPDATE SET
+          status=excluded.status, method=excluded.method, asset_id=excluded.asset_id,
+          asset_ids=excluded.asset_ids, score=excluded.score,
+          candidates=excluded.candidates, matched_at=excluded.matched_at,
+          cloud_name=excluded.cloud_name, cloud_captured_at=excluded.cloud_captured_at,
+          cloud_model_version=excluded.cloud_model_version, cloud_vector=excluded.cloud_vector
+        """,
+        (
+            str(link["cloud_photo_id"]),
+            str(link["status"]),
+            str(link["method"]),
+            link.get("asset_id"),
+            json.dumps(link.get("asset_ids") or []),
+            link.get("score"),
+            json.dumps(link.get("candidates") or []),
+            link.get("cloud_name"),
+            link.get("cloud_captured_at"),
+            link.get("cloud_model_version") if blob is not None else None,
+            blob,
+        ),
+    )
+
+
+def upsert_s0_embeddings(conn: sqlite3.Connection, rows: Iterable[tuple[str, str, np.ndarray]]) -> int:
+    """(asset_id, model_version, unit vector) -> s0_embeddings."""
+    n = 0
+    for aid, mv, vec in rows:
+        conn.execute(
+            """INSERT INTO s0_embeddings (asset_id, model_version, vector, computed_at)
+               VALUES (?, ?, ?, datetime('now'))
+               ON CONFLICT(asset_id) DO UPDATE SET model_version=excluded.model_version,
+                 vector=excluded.vector, computed_at=excluded.computed_at""",
+            (str(aid), str(mv), np.asarray(vec, dtype="<f4").tobytes()),
+        )
+        n += 1
+    return n
+
+
+_S0_INDEX_LOCK = threading.Lock()
+_S0_INDEX: tuple[tuple, dict] | None = None
+
+
+def s0_index(conn: sqlite3.Connection, model_version: str) -> dict:
+    """{asset_ids, matrix} of S0 vectors for SCANNED assets (the only ones the
+    UI can show), cached until the s0_embeddings row count changes."""
+    global _S0_INDEX
+    sql = """FROM s0_embeddings s JOIN embeddings e ON e.asset_id = s.asset_id
+               WHERE s.model_version = ?"""
+    n = int(conn.execute(f"SELECT COUNT(*) {sql}", (model_version,)).fetchone()[0])
+    key = (model_version, n)
+    with _S0_INDEX_LOCK:
+        if _S0_INDEX is not None and _S0_INDEX[0] == key:
+            return _S0_INDEX[1]
+    matrix = np.empty((n, 768), dtype=np.float32)
+    ids: list[str] = []
+    for row in conn.execute(f"SELECT s.asset_id, s.vector {sql}", (model_version,)):
+        if len(ids) >= n:
+            break
+        v = np.frombuffer(row[1], dtype="<f4")
+        if v.size != 768:
+            continue
+        matrix[len(ids)] = v / max(float(np.linalg.norm(v)), 1e-12)
+        ids.append(str(row[0]))
+    out = {"asset_ids": ids, "matrix": matrix[: len(ids)]}
+    with _S0_INDEX_LOCK:
+        _S0_INDEX = (key, out)
+    return out
+
+
+def fetch_botanisense_links(
+    conn: sqlite3.Connection, cloud_photo_ids: list[str] | None = None
+) -> dict[str, dict]:
+    """cloud_photo_id -> stored link (all links when ids is None)."""
+    if cloud_photo_ids is None:
+        rows = conn.execute("SELECT * FROM botanisense_links").fetchall()
+    else:
+        rows = []
+        ids = [str(i) for i in cloud_photo_ids]
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            rows += conn.execute(
+                f"SELECT * FROM botanisense_links WHERE cloud_photo_id IN ({','.join('?' * len(chunk))})",
+                chunk,
+            ).fetchall()
+    out: dict[str, dict] = {}
+    for r in rows:
+        out[str(r["cloud_photo_id"])] = {
+            "cloud_photo_id": str(r["cloud_photo_id"]),
+            "status": r["status"],
+            "method": r["method"],
+            "asset_id": r["asset_id"],
+            "asset_ids": json.loads(r["asset_ids"] or "[]"),
+            "score": r["score"],
+            "candidates": json.loads(r["candidates"] or "[]"),
+            "matched_at": r["matched_at"],
+            "cloud_name": r["cloud_name"],
+            "cloud_captured_at": r["cloud_captured_at"],
+            "cloud_model_version": r["cloud_model_version"],
+            "cloud_vector": (
+                np.frombuffer(r["cloud_vector"], dtype="<f4").copy() if r["cloud_vector"] else None
+            ),
+        }
+    return out
+
+
+def bbox_similarity_index(conn: sqlite3.Connection) -> tuple[str | None, dict]:
+    """(model_version, box + whole-photo matrix) in the space the box
+    clusters use — the same cached index the box-neighbour panel reads."""
+    mv = bbox_cluster_model_version(conn)
+    if not mv:
+        return None, {"ids": [], "matrix": np.empty((0, 768), dtype="<f4"),
+                      "index": {}, "asset_by_pos": [], "asset_box_counts": {}}
+    return mv, _bbox_index(conn, mv, True)
+
+
+def detections_for_assets(
+    conn: sqlite3.Connection, asset_ids: list[str], model_version: str
+) -> dict[str, list[dict]]:
+    """asset_id -> detections that have a box embedding in `model_version`."""
+    out: dict[str, list[dict]] = {}
+    ids = [str(a) for a in asset_ids]
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        for r in conn.execute(
+            f"""
+            SELECT d.id, d.asset_id, d.x, d.y, d.w, d.h
+            FROM detections d JOIN bbox_embeddings e ON e.detection_id = d.id
+            WHERE e.model_version = ? AND d.asset_id IN ({','.join('?' * len(chunk))})
+            """,
+            [model_version, *chunk],
+        ):
+            out.setdefault(str(r["asset_id"]), []).append(dict(r))
+    return out

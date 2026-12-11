@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
+import numpy as np
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -48,6 +49,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import storage
+import diary_match
 from immich_client import ImmichClient, ImmichProbeError
 import clusters
 import location_guess
@@ -3130,6 +3132,382 @@ async def bbox_thumb(
 def _immich_client() -> ImmichClient:
     base_url, api_key = _require_immich_connection()
     return ImmichClient(base_url=base_url, api_key=api_key, timeout=60.0)
+
+
+# ---------- BotaniSense diary <-> Immich library ----------------------------
+#
+# The browser reads the diary from Firestore (signed in as the user) and
+# posts the cloud photos' metadata + stored vectors here; matching runs
+# against the whole Immich library, not just the scanned assets. See
+# diary_match.py for the rules and the measurements behind them.
+
+_diary_verifier_obj: diary_match.S0Verifier | None = None
+_diary_verifier_lock = threading.Lock()
+# One matching pass at a time: each pass may encode a few hundred Immich
+# previews, and two overlapping diary loads would do the same work twice.
+_diary_match_lock = threading.Lock()
+_DIARY_MATCH_MAX = 500
+
+
+def _diary_verifier() -> diary_match.S0Verifier:
+    """The S0 package used to confirm matches; optional. Without it the
+    time/filename heuristic decides (~98% agreement on the probe set)."""
+    global _diary_verifier_obj
+    with _diary_verifier_lock:
+        if _diary_verifier_obj is None:
+            pkg = os.environ.get(
+                "BOTANISENSE_MATCH_PACKAGE", "data/models/bioclip-mobile-s0-2M"
+            )
+            _diary_verifier_obj = diary_match.S0Verifier(pkg)
+        return _diary_verifier_obj
+
+
+def _scanned_assets(conn, asset_ids: list[str]) -> set[str]:
+    out: set[str] = set()
+    for start in range(0, len(asset_ids), 500):
+        chunk = asset_ids[start:start + 500]
+        out.update(
+            str(r[0]) for r in conn.execute(
+                f"SELECT asset_id FROM embeddings WHERE asset_id IN ({','.join('?' * len(chunk))})",
+                chunk,
+            )
+        )
+    return out
+
+
+class DiaryMatchParams(BaseModel):
+    # [{id, originalName, capturedAt, dateTimeOriginal, vector?, modelVersion?}]
+    photos: list[dict]
+    refresh: bool = False
+
+
+@app.post("/api/botanisense/match")
+async def botanisense_match(params: DiaryMatchParams) -> dict:
+    """Cloud photo -> Immich asset, cached in `botanisense_links`.
+
+    Only photos never matched (or matched by heuristic and now carrying a
+    verifiable vector, or `refresh`) are computed; the rest come from the
+    table. Each link says whether its asset has been scanned locally
+    (`scanned`), which is what the same-plant search needs.
+    """
+    if len(params.photos) > _DIARY_MATCH_MAX:
+        raise HTTPException(status_code=413, detail=f"At most {_DIARY_MATCH_MAX} photos per request.")
+    photos: list[diary_match.CloudPhoto] = []
+    for d in params.photos:
+        try:
+            photos.append(diary_match.CloudPhoto.from_payload(d))
+        except (KeyError, TypeError):
+            continue
+    ver = _diary_verifier()
+    verifiable = ver.available
+
+    def _stale(p: diary_match.CloudPhoto, cached: dict) -> bool:
+        c = cached.get(p.id)
+        if c is None or params.refresh:
+            return True
+        return (
+            c["method"] == "heuristic" and verifiable and p.vector is not None
+            and p.model_version == ver.model_version
+        )
+
+    def _run() -> tuple[dict, int]:
+        with storage.connect(DB_PATH) as conn:
+            cached = storage.fetch_botanisense_links(conn, [p.id for p in photos])
+        todo = [p for p in photos if _stale(p, cached)]
+
+        def _cloud_fields(p: diary_match.CloudPhoto) -> dict:
+            return {
+                "cloud_name": p.original_name,
+                "cloud_captured_at": p.captured_at,
+                "cloud_vector": p.vector,
+                "cloud_model_version": p.model_version,
+            }
+
+        # Links stored before the cloud_* columns existed: fill them in
+        # without re-matching.
+        backfill = [
+            p for p in photos
+            if p not in todo and cached.get(p.id) is not None
+            and cached[p.id].get("cloud_name") is None and cached[p.id].get("cloud_vector") is None
+        ]
+        if backfill:
+            with storage.connect(DB_PATH) as conn:
+                for p in backfill:
+                    link = {**cached[p.id], **_cloud_fields(p)}
+                    storage.upsert_botanisense_link(conn, link)
+                    cached[p.id] = link
+        if todo:
+            client = _immich_client()
+            try:
+                with _diary_match_lock:
+                    encode_cache: dict = {}
+                    for p in todo:
+                        link = diary_match.match_photo(
+                            client, p, ver if verifiable else None, encode_cache
+                        )
+                        link.update(_cloud_fields(p))
+                        with storage.connect(DB_PATH) as conn:
+                            storage.upsert_botanisense_link(conn, link)
+                        cached[p.id] = link
+                    # Every preview encoded for verification is an S0 library
+                    # vector for free (the same-plant fallback space).
+                    if encode_cache and ver.model_version:
+                        with storage.connect(DB_PATH) as conn:
+                            storage.upsert_s0_embeddings(
+                                conn, ((a, ver.model_version, v) for a, v in encode_cache.items())
+                            )
+            finally:
+                client.close()
+        # Time/filename found nothing, but the photo may still be in the
+        # library under a time that doesn't line up (in-app camera saves,
+        # screenshots, edited exports): a near-identical S0 vector among
+        # the scanned assets is the same picture.
+        if ver.model_version:
+            lost = [
+                (pid, l) for pid, l in cached.items()
+                if l.get("status") != "matched" and l.get("cloud_vector") is not None
+                and l.get("cloud_model_version") == ver.model_version
+            ]
+            if lost:
+                with storage.connect(DB_PATH) as conn:
+                    s0 = storage.s0_index(conn, ver.model_version)
+                    if s0["asset_ids"]:
+                        q = np.stack([l["cloud_vector"] / max(float(np.linalg.norm(l["cloud_vector"])), 1e-12)
+                                      for _, l in lost])
+                        sims = s0["matrix"] @ q.T                      # (N, lost)
+                        for j, (pid, l) in enumerate(lost):
+                            col = sims[:, j]
+                            top = int(col.argmax())
+                            if float(col[top]) < diary_match.S0_SAME_PHOTO_COS:
+                                continue
+                            copies = [s0["asset_ids"][i] for i in np.nonzero(col >= col[top] - diary_match.SAME_COS_EPS)[0]]
+                            link = {**l, "status": "matched", "method": "s0-index",
+                                    "asset_id": s0["asset_ids"][top], "asset_ids": copies,
+                                    "score": round(float(col[top]), 4)}
+                            names = dict(conn.execute(
+                                f"SELECT asset_id, original_file_name FROM assets WHERE asset_id IN ({','.join('?' * len(copies))})",
+                                copies,
+                            ).fetchall())
+                            link["candidates"] = [
+                                {"asset_id": a, "name": names.get(a, ""), "dt": None, "via": ["s0-index"],
+                                 "cos": round(float(col[s0['asset_ids'].index(a)]), 4)}
+                                for a in copies
+                            ] + [c for c in (l.get("candidates") or []) if c.get("asset_id") not in copies]
+                            storage.upsert_botanisense_link(conn, link)
+                            cached[pid] = link
+
+        asset_ids = sorted({a for l in cached.values() for a in (l.get("asset_ids") or [])})
+        with storage.connect(DB_PATH) as conn:
+            scanned = _scanned_assets(conn, asset_ids)
+        out = {}
+        for pid, link in cached.items():
+            aid = link.get("asset_id")
+            out[pid] = {
+                **{k: v for k, v in link.items() if k not in ("cloud_vector", "cloud_model_version")},
+                "has_cloud_vector": link.get("cloud_vector") is not None,
+                "thumb_url": f"/thumb/{aid}?size=thumbnail" if aid else None,
+                "scanned": any(a in scanned for a in (link.get("asset_ids") or [])),
+            }
+        return out, len(todo)
+
+    links, computed = await asyncio.to_thread(_run)
+    return {
+        "links": links,
+        "computed": computed,
+        "verifier": ver.model_version if verifiable else None,
+    }
+
+
+class ImportLinkParams(BaseModel):
+    cloud_photo_id: str
+    asset_id: str
+
+
+@app.post("/api/botanisense/link-import")
+async def botanisense_link_import(params: ImportLinkParams) -> dict:
+    """The browser uploaded this library asset as that cloud photo: record
+    the link directly (method 'import'), keeping any cloud fields already
+    stored for it."""
+    def _run() -> None:
+        with storage.connect(DB_PATH) as conn:
+            old = storage.fetch_botanisense_links(conn, [params.cloud_photo_id]).get(params.cloud_photo_id) or {}
+            storage.upsert_botanisense_link(conn, {
+                **old,
+                "cloud_photo_id": params.cloud_photo_id,
+                "status": "matched",
+                "method": "import",
+                "asset_id": params.asset_id,
+                "asset_ids": sorted({params.asset_id, *(old.get("asset_ids") or [])}),
+                "score": None,
+                "candidates": old.get("candidates") or [],
+            })
+    await asyncio.to_thread(_run)
+    return {"ok": True}
+
+
+@app.get("/api/botanisense/asset/{asset_id}")
+async def botanisense_asset_links(asset_id: str) -> dict:
+    """Cloud photos linked to this library asset (any copy of it)."""
+    def _run() -> list[str]:
+        with storage.connect(DB_PATH) as conn:
+            rows = conn.execute(
+                """SELECT cloud_photo_id FROM botanisense_links
+                   WHERE status='matched' AND (asset_id = ? OR asset_ids LIKE ?)""",
+                (asset_id, f'%"{asset_id}"%'),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+    return {"cloud_photo_ids": await asyncio.to_thread(_run)}
+
+
+# S0 whole-photo cosine floor for the fallback search (calibrated on the
+# user's diary: scripts/diary_s0_probe.py — cloud-vector-only seeds put
+# the held-out photo in the top 10 for 44%, top 30 for 52%; cos at rank 10
+# ~.876, rank 30 ~.845).
+S0_MIN_SIMILARITY = 0.80
+
+
+class DiarySimilarParams(BaseModel):
+    # [{cloud_photo_id, box?: [y0, x0, y1, x1] in 0..1000}] — this plant's diary photos
+    seeds: list[dict]
+    # Cloud photos already in ANY diary entry: their local copies are not suggested.
+    exclude_cloud_photo_ids: list[str] = []
+    k: int = 30
+    min_similarity: float = 0.72
+
+
+@app.post("/api/botanisense/similar")
+async def botanisense_similar(params: DiarySimilarParams) -> dict:
+    """Local photos that are probably the same plant as the seeds.
+
+    Seeds are cloud photos already matched by /api/botanisense/match. Each
+    contributes its plant box (best IoU against the diary box) and its
+    whole photo; a candidate's score is its best cosine over all seeds.
+    Leave-one-out on a real diary: 75% of a plant's held-out photos rank in
+    the top 10, 85% in the top 30.
+    """
+    seeds_in = [s for s in params.seeds if isinstance(s, dict) and s.get("cloud_photo_id")][:48]
+    take = min(max(int(params.k), 1), 100)
+
+    def _run() -> dict:
+        with storage.connect(DB_PATH) as conn:
+            ids = [str(s["cloud_photo_id"]) for s in seeds_in]
+            links = storage.fetch_botanisense_links(conn, ids + list(params.exclude_cloud_photo_ids))
+            mv, index = storage.bbox_similarity_index(conn)
+            if not mv or not index["ids"]:
+                return {"neighbors": [], "seeds_used": 0, "model_version": mv}
+            seed_assets = {
+                str(s["cloud_photo_id"]): (links.get(str(s["cloud_photo_id"])) or {}).get("asset_ids") or []
+                for s in seeds_in
+            }
+            dets = storage.detections_for_assets(
+                conn, sorted({a for v in seed_assets.values() for a in v}), mv
+            )
+            rows: list[int] = []
+            seed_of_row: list[str] = []
+            s0_seeds: list[tuple[str, np.ndarray]] = []
+            ver = _diary_verifier()
+            for s in seeds_in:
+                pid = str(s["cloud_photo_id"])
+                r = diary_match.seed_rows(index, dets, seed_assets.get(pid, []), s.get("box"))
+                rows += r
+                seed_of_row += [pid] * len(r)
+                link = links.get(pid) or {}
+                if (
+                    not r and link.get("cloud_vector") is not None
+                    and ver.model_version and link.get("cloud_model_version") == ver.model_version
+                ):
+                    # Library copy not scanned (or not in the library at
+                    # all): search with the cloud photo's own S0 vector.
+                    s0_seeds.append((pid, link["cloud_vector"]))
+            exclude = {a for l in links.values() for a in (l.get("asset_ids") or [])}
+            hits = diary_match.similar_to_seeds(
+                index, rows, exclude, k=take, min_sim=float(params.min_similarity)
+            )
+            for h in hits:
+                h["space"] = "teacher"
+            s0_used = 0
+            if s0_seeds:
+                s0 = storage.s0_index(conn, ver.model_version)
+                if s0["asset_ids"]:
+                    s0_used = len(s0_seeds)
+                    q = np.stack([v / max(float(np.linalg.norm(v)), 1e-12) for _, v in s0_seeds])
+                    sims_all = s0["matrix"] @ q.T
+                    best = sims_all.argmax(axis=1)
+                    sims = sims_all[np.arange(len(sims_all)), best]
+                    seen = exclude | {h["asset_id"] for h in hits}
+                    base = len(seed_of_row)
+                    seed_of_row += [pid for pid, _ in s0_seeds]
+                    for pos in np.argsort(-sims):
+                        sc = float(sims[pos])
+                        if sc < S0_MIN_SIMILARITY or len(hits) >= take:
+                            break
+                        aid = s0["asset_ids"][pos]
+                        if aid in seen:
+                            continue
+                        seen.add(aid)
+                        hits.append({"asset_id": aid, "similarity": round(sc, 4), "kind": "photo",
+                                     "detection_id": None, "seed": base + int(best[pos]),
+                                     "space": "s0"})
+            meta: dict[str, dict] = {}
+            hit_ids = [h["asset_id"] for h in hits]
+            if hit_ids:
+                ph = ",".join("?" * len(hit_ids))
+                for r in conn.execute(
+                    f"SELECT asset_id, original_file_name, captured_at FROM assets WHERE asset_id IN ({ph})",
+                    hit_ids,
+                ):
+                    meta[str(r["asset_id"])] = dict(r)
+                for r in conn.execute(
+                    f"""SELECT asset_id, species, common_name FROM predictions
+                        WHERE rank='species' AND position=0 AND asset_id IN ({ph})""",
+                    hit_ids,
+                ):
+                    meta.setdefault(str(r["asset_id"]), {}).update(
+                        species=r["species"], common_name=r["common_name"]
+                    )
+            box_ids = [h["detection_id"] for h in hits if h["kind"] == "box"]
+            box_top = storage.fetch_bbox_predictions(conn, detection_ids=box_ids, rank="species") if box_ids else {}
+            box_geom: dict[int, list[int]] = {}
+            if box_ids:
+                for r in conn.execute(
+                    f"SELECT id, x, y, w, h FROM detections WHERE id IN ({','.join('?' * len(box_ids))})",
+                    box_ids,
+                ):
+                    # The diary's photoBoxes format: [y0, x0, y1, x1] in 0..1000.
+                    box_geom[int(r["id"])] = [
+                        round(1000 * r["y"]), round(1000 * r["x"]),
+                        round(1000 * (r["y"] + r["h"])), round(1000 * (r["x"] + r["w"])),
+                    ]
+        neighbors = []
+        for h in hits:
+            m = dict(meta.get(h["asset_id"], {}))
+            if h["kind"] == "box":
+                top1 = (box_top.get(h["detection_id"]) or [None])[0] or {}
+                m["species"] = top1.get("species")
+                m["common_name"] = top1.get("common_name")
+            seed_row = h.pop("seed")
+            neighbors.append({
+                **h,
+                "box_2d": box_geom.get(h["detection_id"]) if h["kind"] == "box" else None,
+                "seed_cloud_photo_id": seed_of_row[seed_row],
+                "original_file_name": m.get("original_file_name"),
+                "captured_at": m.get("captured_at"),
+                "species": m.get("species"),
+                "common_name": m.get("common_name"),
+                "thumb_url": (
+                    f"/api/bbox/{h['detection_id']}/thumb" if h["kind"] == "box"
+                    else f"/thumb/{h['asset_id']}?size=thumbnail"
+                ),
+                "photo_url": f"/thumb/{h['asset_id']}?size=thumbnail",
+            })
+        return {
+            "neighbors": neighbors,
+            "seeds_used": len(rows),
+            "s0_seeds_used": s0_used,
+            "model_version": mv,
+        }
+
+    return await asyncio.to_thread(_run)
 
 
 

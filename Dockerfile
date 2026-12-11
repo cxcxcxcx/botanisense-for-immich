@@ -68,7 +68,7 @@ COPY app.py pipeline.py pipeline_worker.py bbox_cluster_worker.py storage.py clu
      map_clusters.py location_guess.py \
      knn.py knn_io.py immich_client.py run.py face.py \
      mobile_engine.py coreml_engine.py yolo_obj6.py yolo_rtmdet.py \
-     common_names.py common_name_fixes.json ./
+     diary_match.py common_names.py common_name_fixes.json ./
 # YuNet face weights — face.py loads by bare filename from the CWD,
 # and the default RTMDet detector from models/ — both
 # baked in because /app is read-only at runtime. The detector weights
