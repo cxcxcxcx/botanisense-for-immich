@@ -426,15 +426,24 @@ const [defaultsOpen, setDefaultsOpen] = useState(true);
   const buttonCls = 'px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345] hover:border-accent disabled:opacity-50';
 
   return (
-    <section className="border border-line2 rounded-lg bg-bg-1 p-4 flex flex-col gap-3 w-full">
-      <header className="flex items-center justify-between gap-2 flex-wrap">
-        <h3 className="m-0 text-base">Sync to IMMICH</h3>
+    <section className="run-card flex flex-col gap-3 w-full" aria-label="Sync to Immich">
+      <header className="run-card-header !mb-0">
+        <h3 className="run-card-title">
+          <svg className="run-card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          Sync to Immich
+        </h3>
         <button
           type="button"
-          className="text-fg-1 hover:text-fg text-sm"
+          className="run-card-edit-btn"
           onClick={() => setDefaultsOpen(o => !o)}
+          aria-expanded={defaultsOpen}
         >
-          {defaultsOpen ? '▼' : '▸'} Defaults
+          {defaultsOpen ? 'Hide defaults' : 'Edit defaults'}
           {defaultsDirty && <span className="ml-1 text-yellow-300">●</span>}
         </button>
       </header>

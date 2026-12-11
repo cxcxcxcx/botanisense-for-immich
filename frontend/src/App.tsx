@@ -4,8 +4,7 @@ import { Toolbar } from './components/Toolbar';
 import { Grid } from './components/Grid';
 import { BboxClusterGrid } from './components/BboxClusterGrid';
 import { LocationMapView } from './components/LocationMapView';
-import { Modal } from './components/Modal';
-import { AssetDetail } from './components/AssetDetail';
+import { AssetViewer } from './components/AssetDetail';
 import { ParamsForm } from './components/ParamsForm';
 import { LogTail } from './components/LogTail';
 import { JobPanel } from './components/JobPanel';
@@ -20,7 +19,7 @@ import { ShortcutsHelpModal } from './components/ShortcutsHelpModal';
 import { SelectionActionBar } from './components/SelectionActionBar';
 import { ConnectionModal } from './components/ConnectionModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { useApp, useFilters, useModal } from './state/AppContext';
+import { useApp, useFilters } from './state/AppContext';
 import { initialFilters, parseUrlFilters } from './hooks/useUrlFilters';
 import { useRoute, navigate } from './hooks/useRoute';
 import { getConfig } from './api/endpoints';
@@ -33,7 +32,6 @@ const BotanisensePage = BOTANISENSE_ENABLED
 
 export function App() {
   const { dispatch } = useApp();
-  const modal = useModal();
   const filters = useFilters();
   const view = useRoute();
   // Hoisted to the App so the "Edit params" toggle sits in the
@@ -126,21 +124,6 @@ export function App() {
     }
   }, [hasActiveFilter]);
 
-  // Close the modal on Escape (the dialog handles this natively, but we
-  // also need to flip the React state).
-  useEffect(() => {
-    if (!modal.open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dispatch({ type: 'CLOSE_MODAL' });
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [modal.open, dispatch]);
-
-  // No asset-id title in the modal header — the body shows the
-  // filename + capture time prominently, and a truncated UUID adds
-  // noise without telling the user anything they don't already see.
-  const modalTitle = '';
 
   return (
     <>
@@ -214,13 +197,7 @@ export function App() {
           </>
         )}
       </main>
-      <Modal
-        open={modal.open}
-        onClose={() => dispatch({ type: 'CLOSE_MODAL' })}
-        title={modalTitle}
-      >
-        {modal.kind === 'asset' && modal.assetId && <AssetDetail assetId={modal.assetId} />}
-      </Modal>
+      <AssetViewer />
       <JobPanel />
       {/* PlantaeLegend — bottom-left on every view. The Run page
           already has its own tier indicator next to the slider, so

@@ -87,6 +87,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const observer = new MutationObserver(update);
     observer.observe(document.body, {
       subtree: true,
+      // childList: a dialog removed from the DOM while open (never close()d)
+      // must also move the stack back.
+      childList: true,
       attributes: true,
       attributeFilter: ['open'],
     });

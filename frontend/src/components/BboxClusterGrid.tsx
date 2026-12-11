@@ -220,7 +220,7 @@ export function BboxClusterGrid() {
                 <BboxPhotoCard
                   key={item.asset_id}
                   item={item}
-                  onOpen={() => dispatch({ type: 'OPEN_MODAL', assetId: item.asset_id })}
+                  onOpen={() => dispatch({ type: 'OPEN_MODAL', assetId: item.asset_id, siblings: items.map(i => i.asset_id) })}
                 />
               ))}
             </div>

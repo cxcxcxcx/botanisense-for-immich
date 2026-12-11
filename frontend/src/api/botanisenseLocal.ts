@@ -36,7 +36,9 @@ export interface DiaryLinkCandidate {
 export interface DiaryLink {
   cloud_photo_id: string;
   status: 'matched' | 'ambiguous' | 'none';
-  method: 's0' | 'heuristic';
+  // s0: confirmed by re-encoding; s0-index: found via the library's stored S0 vectors;
+  // import: uploaded from here; heuristic: capture time / file name only.
+  method: 's0' | 's0-index' | 'import' | 'heuristic';
   asset_id: string | null;
   asset_ids: string[];
   score: number | null;

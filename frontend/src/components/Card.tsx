@@ -7,9 +7,11 @@ import { formatPct } from '../lib/format';
 
 interface Props {
   row: ResultRow;
+  /** Grid order, so the viewer can step to the previous/next photo. */
+  siblings?: string[];
 }
 
-export function Card({ row }: Props) {
+export function Card({ row, siblings }: Props) {
   const { dispatch } = useApp();
   const selection = useSelection();
   const selected = selection.has(row.asset_id);
@@ -30,7 +32,7 @@ export function Card({ row }: Props) {
   const handleOpen = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
     if (target.closest('button, a, input, select, textarea, label')) return;
-    dispatch({ type: 'OPEN_MODAL', assetId: row.asset_id });
+    dispatch({ type: 'OPEN_MODAL', assetId: row.asset_id, siblings });
   };
 
   // Multi-select checkbox (UX-17). Visible whenever the user has

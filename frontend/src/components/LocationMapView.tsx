@@ -857,7 +857,11 @@ export function LocationMapView({
                         }
                         className="relative h-24 w-24 shrink-0 overflow-hidden rounded bg-bg-2 border border-line2/60 focus:outline-none focus:ring-2 focus:ring-accent sm:h-auto sm:w-auto sm:aspect-square"
                         onClick={() =>
-                          dispatch({ type: 'OPEN_MODAL', assetId: row.asset_id })
+                          dispatch({
+                            type: 'OPEN_MODAL',
+                            assetId: row.asset_id,
+                            siblings: placeRows.map(r => r.asset_id),
+                          })
                         }
                       >
                         <img

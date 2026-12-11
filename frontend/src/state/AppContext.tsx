@@ -81,6 +81,10 @@ export interface ModalState {
   // logs live on the #run view, not in a modal.
   kind: 'asset' | null;
   assetId: string | null;
+  /** The list the photo was opened from (grid order), for prev/next in the
+   *  viewer. Kept while stepping through it; dropped when a photo outside
+   *  it is opened (e.g. a "similar" thumbnail). */
+  siblings: string[] | null;
 }
 
 export type JobKind = 'plants' | 'fungi' | 'kingdom' | 'purge-missing' | 'person-backfill';
@@ -146,7 +150,7 @@ export interface AppState {
 
 export type Action =
   | { type: 'SET_FILTERS'; patch: Partial<Filters> }
-  | { type: 'OPEN_MODAL'; assetId: string }
+  | { type: 'OPEN_MODAL'; assetId: string; siblings?: string[] }
   | { type: 'CLOSE_MODAL' }
   | { type: 'SET_FILTERS_COLLAPSED'; collapsed: boolean }
   | { type: 'OPEN_JOB'; kind: Exclude<JobKind, 'idle'>; payload: { kingdom?: string } }
@@ -187,7 +191,7 @@ function defaultJob(): JobPanelState {
 
 const INITIAL: AppState = {
   filters: DEFAULT_FILTERS,
-  modal: { open: false, kind: null, assetId: null },
+  modal: { open: false, kind: null, assetId: null, siblings: null },
   job: defaultJob(),
   filtersCollapsed: false,
   syncDefaults: null,
@@ -227,10 +231,13 @@ function reducer(state: AppState, action: Action): AppState {
       }
       return { ...state, filters: next };
     }
-    case 'OPEN_MODAL':
-      return { ...state, modal: { open: true, kind: 'asset', assetId: action.assetId } };
+    case 'OPEN_MODAL': {
+      const prev = state.modal.siblings;
+      const siblings = action.siblings ?? (prev?.includes(action.assetId) ? prev : null);
+      return { ...state, modal: { open: true, kind: 'asset', assetId: action.assetId, siblings } };
+    }
     case 'CLOSE_MODAL':
-      return { ...state, modal: { open: false, kind: null, assetId: null } };
+      return { ...state, modal: { open: false, kind: null, assetId: null, siblings: null } };
     case 'SET_FILTERS_COLLAPSED':
       return { ...state, filtersCollapsed: action.collapsed };
     case 'OPEN_JOB':

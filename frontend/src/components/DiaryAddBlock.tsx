@@ -1,12 +1,16 @@
-// BotaniSense actions for one or many library photos:
-//   - "Upload to BotaniSense": just upload (photo + local identification),
-//   - "Add to diary…": upload, then add to one or more plant diaries (or a
-//     new one), merged into the same-day entry or as a new entry.
-// Used by the photo detail (one photo, also shows which diaries hold it)
-// and by the Browse selection bar (many photos). Lazily loaded only in
+// BotaniSense actions for library photos. Lazily loaded only in
 // BotaniSense-enabled builds, so the default bundle carries no firebase.
-import { useEffect, useMemo, useState } from 'react';
+//
+//   default export  BotanisenseAssetActions — one line in the photo viewer:
+//                   which diaries hold the photo + "Add to diary".
+//   DiaryPickerDialog — the one place photos are uploaded / added to plant
+//                   diaries, shared by the viewer and the Browse selection bar.
+//
+// Signed out, both degrade to a quiet pointer to the Diary page, where the
+// account is connected.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import type { AssetDetail } from '../api/types';
 import { getAsset } from '../api/endpoints';
@@ -24,10 +28,13 @@ import {
   type PlantDiaryTag,
 } from '../lib/botanisenseDiary';
 import { usePersistedState } from '../hooks/usePersistedState';
+import { useApp } from '../state/AppContext';
+import { navigate } from '../hooks/useRoute';
 
 interface ShelfTag extends PlantDiaryTag {
   lastEntryAt?: { toMillis?: () => number };
   coverPhotoUrl?: string;
+  coverPhotoBox?: number[];
   status?: string;
 }
 
@@ -68,21 +75,180 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export interface DiaryActionsProps {
+function coverPosition(box: number[] | undefined): string | undefined {
+  if (!box || box.length !== 4) return undefined;
+  const [y0, x0, y1, x1] = box.map(Number) as [number, number, number, number];
+  return `${((x0 + x1) / 20).toFixed(1)}% ${((y0 + y1) / 20).toFixed(1)}%`;
+}
+
+/** The signed-in BotaniSense user: undefined while Firebase restores the session. */
+export function useBotanisenseUser(): User | null | undefined {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    botanisenseAuth.authStateReady().then(() => alive && setUser(botanisenseAuth.currentUser));
+    const off = onAuthStateChanged(botanisenseAuth, u => alive && setUser(u));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  return user;
+}
+
+async function readPlantDiaries(uid: string): Promise<ShelfTag[]> {
+  const snap = await getDoc(doc(botanisenseDb, 'users', uid, 'diaryTags', 'data'));
+  return ((snap.data()?.tags ?? []) as ShelfTag[]).filter(t => t.type === 'plant');
+}
+
+export function LeafIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+      <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Viewer strip
+
+export default function BotanisenseAssetActions({ assetId, detail }: { assetId: string; detail: AssetDetail }) {
+  const user = useBotanisenseUser();
+  const { dispatch } = useApp();
+  const [state, setState] = useState<{ uploaded: boolean; diaries: ShelfTag[] } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const load = useCallback(async (u: User) => {
+    const [{ cloud_photo_ids }, tags] = await Promise.all([cloudPhotosForAsset(assetId), readPlantDiaries(u.uid)]);
+    const entries = cloud_photo_ids.length ? await entriesWithPhotos(u.uid, cloud_photo_ids) : [];
+    const ids = new Set(entries.flatMap(e => e.tagIds));
+    setState({ uploaded: cloud_photo_ids.length > 0, diaries: tags.filter(t => ids.has(t.id)) });
+  }, [assetId]);
+
+  useEffect(() => {
+    setState(null);
+    if (user) load(user).catch(() => setState({ uploaded: false, diaries: [] }));
+  }, [user, load]);
+
+  // Leaving the viewer for the Diary page.
+  const toDiary = (id?: string) => {
+    dispatch({ type: 'CLOSE_MODAL' });
+    if (id) window.location.hash = `botanisense/${encodeURIComponent(id)}`;
+    else navigate('botanisense');
+  };
+
+  if (user === undefined) return <div className="h-8" aria-hidden="true" />;
+  if (!user) {
+    return (
+      <button
+        type="button"
+        onClick={() => toDiary()}
+        className="flex items-center gap-1.5 p-0 text-left text-[12px] text-fg-2 hover:text-fg"
+        title="Connect your BotaniSense account on the Diary page"
+      >
+        <LeafIcon size={13} />
+        <span>
+          Keep this plant in a diary — <span className="underline">connect BotaniSense</span>
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setPickerOpen(true)}
+        className="flex h-8 items-center gap-1.5 rounded-full bg-accent-dark px-3.5 text-[12.5px] font-medium text-white hover:bg-accent-hover"
+      >
+        <LeafIcon />
+        {state?.diaries.length ? 'Add to another diary' : 'Add to diary'}
+      </button>
+      {state === null ? (
+        <span className="text-[12px] text-fg-2">…</span>
+      ) : state.diaries.length > 0 ? (
+        state.diaries.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => toDiary(t.id)}
+            className="flex h-8 max-w-[14rem] items-center gap-1.5 rounded-full border border-line2 py-0 pr-3 pl-1 text-[12px] text-fg hover:border-accent"
+            title={`In “${t.nickname || t.name}” — open the diary`}
+          >
+            {t.coverPhotoUrl ? (
+              <img
+                src={botanisenseImageUrl(t.coverPhotoUrl)}
+                alt=""
+                className="h-6 w-6 rounded-full object-cover"
+                style={{ objectPosition: coverPosition(t.coverPhotoBox) }}
+              />
+            ) : (
+              <span className="flex h-6 w-6 items-center justify-center text-accent"><LeafIcon size={12} /></span>
+            )}
+            <span className="truncate">{t.nickname || t.name}</span>
+          </button>
+        ))
+      ) : (
+        <span className="text-[12px] text-fg-2">{state.uploaded ? 'Uploaded · in no diary yet' : 'Not in BotaniSense yet'}</span>
+      )}
+      <DiaryPickerDialog
+        open={pickerOpen}
+        assetIds={[assetId]}
+        detail={detail}
+        onClose={() => setPickerOpen(false)}
+        onDone={() => {
+          load(user).catch(() => undefined);
+        }}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Picker dialog
+
+export interface DiaryPickerProps {
+  open: boolean;
   assetIds: string[];
-  /** Single-photo use: shows the diaries already holding it. */
+  /** Single photo: its detail (names and ranks the diaries). */
   detail?: AssetDetail;
-  /** Start with the diary picker open (selection bar). */
-  startOpen?: boolean;
+  onClose: () => void;
+  /** After a successful upload / diary write, with a one-line summary. */
   onDone?: (summary: string) => void;
 }
 
-export default function DiaryAddBlock(props: DiaryActionsProps) {
-  const { assetIds, detail, startOpen = false, onDone } = props;
+export function DiaryPickerDialog({ open, assetIds, detail, onClose, onDone }: DiaryPickerProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Add to plant diary"
+      onClose={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onClick={e => {
+        if (e.target === ref.current) onClose();
+      }}
+      className="w-[min(34rem,94vw)] max-w-none rounded-xl border border-line2 bg-bg-1 p-0 text-fg shadow-2xl backdrop:bg-black/60"
+    >
+      {open && <DiaryPicker assetIds={assetIds} detail={detail} onClose={onClose} onDone={onDone} />}
+    </dialog>
+  );
+}
+
+function DiaryPicker({ assetIds, detail, onClose, onDone }: Omit<DiaryPickerProps, 'open'>) {
+  const user = useBotanisenseUser();
+  const { dispatch } = useApp();
   const many = assetIds.length > 1;
-  const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tags, setTags] = useState<ShelfTag[]>([]);
-  const [inDiaries, setInDiaries] = useState<string[] | null>(null);
+  const n = assetIds.length;
+  const [tags, setTags] = useState<ShelfTag[] | null>(null);
   const [targets, setTargets] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<'merge' | 'new'>('merge');
@@ -94,70 +260,73 @@ export default function DiaryAddBlock(props: DiaryActionsProps) {
   const [cloudAnalysis, setCloudAnalysis] = usePersistedState('botanisense.diaryCloudAnalysis', false, isBool);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [open, setOpen] = useState(startOpen);
-  const key = assetIds.join(',');
-
-  useEffect(() => {
-    let alive = true;
-    botanisenseAuth.authStateReady().then(() => alive && setUser(botanisenseAuth.currentUser));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const firstId = assetIds[0];
 
   useEffect(() => {
     if (detail) setLead(detail);
-    else if (assetIds[0]) getAsset(assetIds[0]).then(setLead).catch(() => setLead(null));
-  }, [detail, key]);
+    else if (firstId) getAsset(firstId).then(setLead).catch(() => setLead(null));
+  }, [detail, firstId]);
 
   useEffect(() => {
     setNewName(plant?.common || plant?.species || '');
   }, [plant]);
 
-  const loadState = async (u: User) => {
-    const snap = await getDoc(doc(botanisenseDb, 'users', u.uid, 'diaryTags', 'data'));
-    setTags(((snap.data()?.tags ?? []) as ShelfTag[]).filter(t => t.type === 'plant'));
-    if (!many && assetIds[0]) {
-      const { cloud_photo_ids } = await cloudPhotosForAsset(assetIds[0]);
-      const entries = cloud_photo_ids.length ? await entriesWithPhotos(u.uid, cloud_photo_ids) : [];
-      setInDiaries([...new Set(entries.flatMap(e => e.tagIds))]);
-    }
-  };
-
   useEffect(() => {
     if (!user) return;
-    setMsg(null);
-    setInDiaries(null);
-    setTargets(new Set());
-    loadState(user).catch(e => setMsg({ ok: false, text: errText(e) }));
-    // Reload when the photo set changes.
-  }, [user, key]);
+    readPlantDiaries(user.uid).then(setTags).catch(e => setMsg({ ok: false, text: errText(e) }));
+  }, [user]);
 
-  const byId = useMemo(() => new Map(tags.map(t => [t.id, t])), [tags]);
-  const already = (inDiaries ?? []).map(id => byId.get(id)).filter(Boolean) as ShelfTag[];
+  const byId = useMemo(() => new Map((tags ?? []).map(t => [t.id, t])), [tags]);
 
-  // Diaries of the same genus first, then most recently written; picked
-  // ones always stay visible.
+  // Same genus first, then most recently written; picked ones stay visible.
   const ranked = useMemo(() => {
     const g = genusOf(plant?.species);
     const needle = q.trim().toLowerCase();
-    const all = tags
+    const all = (tags ?? [])
       .filter(t => t.status !== 'gone')
       .map(t => ({ t, same: !!g && genusOf(t.speciesName) === g, last: t.lastEntryAt?.toMillis?.() ?? 0 }))
       .sort((a, b) => Number(b.same) - Number(a.same) || b.last - a.last);
     const shown = all
       .filter(({ t }) => !needle || [t.name, t.nickname, t.speciesName].some(v => v?.toLowerCase().includes(needle)))
-      .slice(0, needle ? 50 : 12);
+      .slice(0, needle ? 60 : 30);
     const extra = all.filter(x => targets.has(x.t.id) && !shown.includes(x));
     return [...extra, ...shown];
   }, [tags, q, plant, targets]);
 
-  if (user === undefined) return null;
+  if (user === undefined) return <div className="p-6 text-[13px] text-fg-2">…</div>;
+
+  const header = (
+    <header className="flex items-start justify-between gap-3 border-b border-line px-5 pt-4 pb-3">
+      <div className="min-w-0">
+        <h2 className="m-0 text-[16px] font-semibold text-fg">Add to plant diary</h2>
+        <p className="m-0 mt-0.5 truncate text-[12px] text-fg-2">
+          {many ? `${n} photos` : plant ? plant.common || plant.species : '1 photo'} · uploads to your BotaniSense account
+        </p>
+      </div>
+      <button type="button" onClick={onClose} aria-label="Close" className="px-1 text-[20px] leading-none text-fg-2 hover:text-fg">
+        ×
+      </button>
+    </header>
+  );
+
   if (!user) {
     return (
-      <div className="rounded-md border border-line2 px-3 py-2 text-[12px] text-fg-1">
-        <a href="#botanisense" className="text-accent underline">Connect BotaniSense</a> to upload photos or add
-        them to your plant diary.
+      <div>
+        {header}
+        <div className="px-5 py-5 text-[13px] text-fg-1">
+          <p className="m-0">Connect your BotaniSense account to upload photos and keep plant diaries.</p>
+          <button
+            type="button"
+            className="mt-4 rounded-md bg-accent-dark px-3.5 py-1.5 text-[13px] font-medium text-white hover:bg-accent-hover"
+            onClick={() => {
+              onClose();
+              dispatch({ type: 'CLOSE_MODAL' });
+              navigate('botanisense');
+            }}
+          >
+            Connect on the Diary page
+          </button>
+        </div>
       </div>
     );
   }
@@ -171,17 +340,17 @@ export default function DiaryAddBlock(props: DiaryActionsProps) {
     });
 
   /** Upload every photo; returns the uploaded ones (with their plant box). */
-  const uploadAll = async (): Promise<{ photos: DiaryPhoto[]; people: number; failed: number; deduped: number; firstError: string }> => {
+  const uploadAll = async () => {
     const photos: DiaryPhoto[] = [];
     let people = 0;
     let failed = 0;
     let deduped = 0;
     let firstError = '';
     for (const [i, aid] of assetIds.entries()) {
-      setBusy(many ? `Uploading ${i + 1}/${assetIds.length}…` : 'Uploading…');
+      setBusy(many ? `Uploading ${i + 1}/${n}…` : 'Uploading…');
       try {
         // A photo picked on its own is uploaded even with a person in it;
-        // in a batch, people photos are skipped as the Browse send always did.
+        // in a batch, people photos are skipped.
         const r = await importAssetToBotanisense(user, aid, { allowPeople: !many });
         if (r.kind === 'skipped-person') {
           people += 1;
@@ -212,15 +381,12 @@ export default function DiaryAddBlock(props: DiaryActionsProps) {
       u.failed ? `${u.failed} failed (${u.firstError})` : '',
     ].filter(Boolean);
 
-  const finish = async (ok: boolean, text: string) => {
+  const finish = (ok: boolean, text: string) => {
     setMsg({ ok, text });
     if (ok) {
       onDone?.(text);
-      setOpen(false);
-      setNotes('');
-      setTargets(new Set());
+      onClose();
     }
-    await loadState(user).catch(() => undefined);
   };
 
   const uploadOnly = async () => {
@@ -228,10 +394,7 @@ export default function DiaryAddBlock(props: DiaryActionsProps) {
     setMsg(null);
     try {
       const u = await uploadAll();
-      await finish(
-        u.failed === 0,
-        [`${u.photos.length} photo${u.photos.length === 1 ? '' : 's'} uploaded to BotaniSense`, ...tail(u)].join(' · '),
-      );
+      finish(u.failed === 0, [`${u.photos.length} photo${u.photos.length === 1 ? '' : 's'} uploaded to BotaniSense`, ...tail(u)].join(' · '));
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
     } finally {
@@ -245,43 +408,32 @@ export default function DiaryAddBlock(props: DiaryActionsProps) {
     try {
       const u = await uploadAll();
       if (u.photos.length === 0) {
-        await finish(false, ['Nothing uploaded', ...tail(u)].join(' · '));
+        finish(false, ['Nothing uploaded', ...tail(u)].join(' · '));
         return;
       }
       setBusy('Writing diary…');
       const written: string[] = [];
       for (const id of targets) {
-        let diary: PlantDiaryTag;
         if (id === NEW) {
           if (!plant?.species) throw new Error('No species to start a diary from.');
           const cover = u.photos[0]!;
-          diary = await createPlantDiary(user.uid, {
+          const diary = await createPlantDiary(user.uid, {
             name: newName,
             speciesName: plant.common ? `${plant.common} (${plant.species})` : plant.species,
             cover: { photoId: cover.photoId, imagePath: cover.imagePath, box: cover.box ?? null },
           });
           // A new plant's first entry is its `added` event, holding all photos.
-          await addPhotosToPlantDiary(user.uid, buildPlantEntryTag(diary), u.photos, [], {
-            mode: 'new',
-            kind: 'added',
-            notes,
-          });
+          await addPhotosToPlantDiary(user.uid, buildPlantEntryTag(diary), u.photos, [], { mode: 'new', kind: 'added', notes });
           written.push(`new diary “${diary.nickname || diary.name}”`);
         } else {
-          diary = byId.get(id)!;
+          const diary = byId.get(id)!;
           const existing = mode === 'merge' ? await entriesOfDiary(user.uid, diary.id) : [];
-          const r = await addPhotosToPlantDiary(user.uid, buildPlantEntryTag(diary), u.photos, existing, {
-            mode,
-            notes,
-          });
+          const r = await addPhotosToPlantDiary(user.uid, buildPlantEntryTag(diary), u.photos, existing, { mode, notes });
           const parts = [r.created ? `${r.created} new` : '', r.appended ? `${r.appended} merged` : ''].filter(Boolean);
           written.push(`“${diary.nickname || diary.name}” (${parts.join(', ')})`);
         }
       }
-      await finish(
-        u.failed === 0,
-        [`${u.photos.length} photo${u.photos.length === 1 ? '' : 's'} added to ${written.join(', ')}`, ...tail(u)].join(' · '),
-      );
+      finish(u.failed === 0, [`${u.photos.length} photo${u.photos.length === 1 ? '' : 's'} added to ${written.join(', ')}`, ...tail(u)].join(' · '));
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
     } finally {
@@ -289,147 +441,146 @@ export default function DiaryAddBlock(props: DiaryActionsProps) {
     }
   };
 
-  const n = assetIds.length;
+  const existingPicked = [...targets].some(t => t !== NEW);
+  const rowCls = (on: boolean) =>
+    `flex w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left ${
+      on ? 'border-accent bg-accent/10' : 'border-transparent hover:bg-bg-2'
+    }`;
+
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-line2 bg-bg-1 px-3 py-2 text-[12px]">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold text-fg">BotaniSense{many ? ` · ${n} photos` : ''}</span>
-        {!many &&
-          (inDiaries === null ? (
-            <span className="text-fg-2">…</span>
-          ) : already.length > 0 ? (
-            already.map(t => (
-              <a
-                key={t.id}
-                href={`#botanisense/${encodeURIComponent(t.id)}`}
-                className="rounded-full border border-accent px-2 py-[1px] text-fg no-underline"
-                title="Already in this diary — open it"
+    <div className="flex max-h-[min(44rem,88dvh)] flex-col">
+      {header}
+      <div className="px-5 pt-3">
+        <input
+          type="search"
+          value={q}
+          onChange={e => setQ(e.target.value)}
+          placeholder="Search your plant diaries"
+          className="w-full rounded-md border border-line2 bg-bg px-2.5 py-1.5 text-[13px] text-fg"
+        />
+      </div>
+
+      <div className="min-h-[8rem] flex-1 overflow-y-auto px-3 py-2">
+        {plant?.species && (!q || targets.has(NEW)) && (
+          <div className={rowCls(targets.has(NEW))}>
+            <button type="button" className="flex min-w-0 flex-1 items-center gap-3 p-0 text-left" onClick={() => toggle(NEW)} aria-pressed={targets.has(NEW)}>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-dashed border-line2 text-[18px] text-accent">＋</span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium text-fg">New plant diary</span>
+                <span className="block truncate text-[11.5px] italic text-fg-2">{plant.species}</span>
+              </span>
+            </button>
+            {targets.has(NEW) && (
+              <input
+                value={newName}
+                onChange={e => setNewName(e.target.value)}
+                className="w-40 rounded border border-line2 bg-bg px-2 py-1 text-[12.5px] text-fg"
+                aria-label="New diary name"
+              />
+            )}
+          </div>
+        )}
+        {tags === null && <p className="px-2 text-[12.5px] text-fg-2">Loading your diaries…</p>}
+        {tags !== null && ranked.length === 0 && (
+          <p className="px-2 text-[12.5px] text-fg-2">{q ? 'No diary matches.' : 'No plant diaries yet.'}</p>
+        )}
+        {ranked.map(({ t, same }) => {
+          const on = targets.has(t.id);
+          return (
+            <button key={t.id} type="button" className={rowCls(on)} onClick={() => toggle(t.id)} aria-pressed={on}>
+              {t.coverPhotoUrl ? (
+                <img
+                  src={botanisenseImageUrl(t.coverPhotoUrl)}
+                  alt=""
+                  loading="lazy"
+                  className="h-10 w-10 shrink-0 rounded-md object-cover"
+                  style={{ objectPosition: coverPosition(t.coverPhotoBox) }}
+                />
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-bg-2 text-accent"><LeafIcon /></span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-medium text-fg">{t.nickname || t.name}</span>
+                <span className="block truncate text-[11.5px] text-fg-2">{t.speciesName}</span>
+              </span>
+              {same && <span className="shrink-0 rounded-full bg-accent/15 px-2 py-[1px] text-[10.5px] text-accent">same genus</span>}
+              <span
+                className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border text-[11px] ${
+                  on ? 'border-accent bg-accent text-bg' : 'border-line2 text-transparent'
+                }`}
+                aria-hidden="true"
               >
-                🌱 {t.nickname || t.name}
-              </a>
-            ))
-          ) : (
-            <span className="text-fg-2">not in any diary</span>
-          ))}
-        <span className="ml-auto flex gap-2">
+                ✓
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-col gap-2.5 border-t border-line px-5 py-3 text-[12.5px]">
+        {existingPicked && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex overflow-hidden rounded-md border border-line2" role="radiogroup" aria-label="How to add">
+              {(['merge', 'new'] as const).map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  onClick={() => setMode(m)}
+                  className={`px-2.5 py-1 ${mode === m ? 'bg-bg-2 text-fg' : 'text-fg-2 hover:text-fg'}`}
+                >
+                  {m === 'merge' ? 'Merge by day' : many ? 'One new entry' : 'New entry'}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11.5px] text-fg-2">
+              {mode === 'merge' ? "Joins that day's entry, or starts one per day." : 'All photos go into one new entry.'}
+            </span>
+          </div>
+        )}
+        {(mode === 'new' || targets.has(NEW)) && targets.size > 0 && (
+          <textarea
+            value={notes}
+            onChange={e => setNotes(e.target.value)}
+            placeholder="Note (optional)"
+            rows={2}
+            className="rounded-md border border-line2 bg-bg px-2.5 py-1.5 text-[13px] text-fg"
+          />
+        )}
+        {!many && lead?.has_person && (
+          <div className="text-[11.5px] text-fg-2">This photo has a person in it; it is uploaded to BotaniSense as is.</div>
+        )}
+        {many && <div className="text-[11.5px] text-fg-2">Photos with people are skipped.</div>}
+        {msg && (
+          <div role="status" className={msg.ok ? 'text-fg-1' : 'text-red-300'}>
+            {msg.text}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="mr-auto flex items-center gap-1.5 text-fg-1" title="Off: the photos keep this library's identification. On: BotaniSense also analyzes them in the cloud.">
+            <input type="checkbox" checked={cloudAnalysis} onChange={e => setCloudAnalysis(e.target.checked)} />
+            Also analyze in the cloud
+          </label>
           <button
             type="button"
             disabled={busy !== null}
-            className="rounded border border-line2 px-2 py-[2px] text-fg-1 hover:border-accent disabled:opacity-40"
             onClick={uploadOnly}
-            title="Upload with this library's identification, without adding to any diary"
+            className="rounded-md border border-line2 px-3 py-1.5 text-fg-1 hover:border-accent hover:text-fg disabled:opacity-40"
+            title="Upload with this library's identification, without adding to a diary"
           >
-            {busy && !open ? busy : `Upload${many ? ` ${n}` : ''} to BotaniSense`}
+            Upload only
           </button>
-          {!open && (
-            <button
-              type="button"
-              className="rounded border border-accent px-2 py-[2px] text-fg hover:bg-bg-2"
-              onClick={() => setOpen(true)}
-            >
-              Add to diary…
-            </button>
-          )}
-        </span>
-      </div>
-
-      {!many && lead?.has_person && (
-        <div className="text-[11px] text-fg-2">This photo has a person in it; uploading sends it to BotaniSense.</div>
-      )}
-
-      {open && (
-        <>
-          <input
-            type="search"
-            value={q}
-            onChange={e => setQ(e.target.value)}
-            placeholder="Search your plant diaries (pick one or more)"
-            className="rounded border border-line2 bg-bg px-2 py-[2px] text-fg"
-          />
-          <div className="flex max-h-48 flex-col gap-1 overflow-y-auto">
-            {plant?.species && (
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={targets.has(NEW)} onChange={() => toggle(NEW)} />
-                <span className="text-fg">＋ New plant diary</span>
-                {targets.has(NEW) && (
-                  <input
-                    value={newName}
-                    onChange={e => setNewName(e.target.value)}
-                    className="min-w-0 flex-1 rounded border border-line2 bg-bg px-1 text-fg"
-                    aria-label="New diary name"
-                  />
-                )}
-                <span className="truncate text-fg-2" title={plant.species}>
-                  {plant.species}
-                </span>
-              </label>
-            )}
-            {ranked.map(({ t, same }) => (
-              <label key={t.id} className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={targets.has(t.id)} onChange={() => toggle(t.id)} />
-                {t.coverPhotoUrl && (
-                  <img src={botanisenseImageUrl(t.coverPhotoUrl)} alt="" className="h-6 w-6 rounded object-cover" />
-                )}
-                <span className="truncate text-fg">{t.nickname || t.name}</span>
-                <span className="truncate text-fg-2">{t.speciesName}</span>
-                {same && <span className="text-[10px] text-accent">same genus</span>}
-              </label>
-            ))}
-          </div>
-
-          {[...targets].some(t => t !== NEW) && (
-            <div className="flex flex-wrap gap-3 text-fg-1">
-              <label className="flex items-center gap-1">
-                <input type="radio" checked={mode === 'merge'} onChange={() => setMode('merge')} />
-                Merge by day
-              </label>
-              <label className="flex items-center gap-1">
-                <input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} />
-                One new entry{many ? ' for all' : ''}
-              </label>
-              <span className="text-[11px] text-fg-2">
-                {mode === 'merge'
-                  ? "Photos join the diary's entry from their day, or start one per day."
-                  : 'All photos go into a single new entry.'}
-              </span>
-            </div>
-          )}
-          {(mode === 'new' || targets.has(NEW)) && targets.size > 0 && (
-            <textarea
-              value={notes}
-              onChange={e => setNotes(e.target.value)}
-              placeholder="Note (optional)"
-              rows={2}
-              className="rounded border border-line2 bg-bg px-2 py-1 text-fg"
-            />
-          )}
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={targets.size === 0 || busy !== null}
-              onClick={addToDiaries}
-              className="rounded border border-accent px-3 py-1 text-fg disabled:opacity-40"
-            >
-              {busy ?? `Add${many ? ` ${n} photos` : ''}${targets.size > 1 ? ` to ${targets.size} diaries` : ''}`}
-            </button>
-            <button type="button" className="ml-auto text-fg-2 underline" onClick={() => setOpen(false)}>
-              Cancel
-            </button>
-          </div>
-        </>
-      )}
-
-      <label className="flex items-center gap-1 text-fg-1">
-        <input type="checkbox" checked={cloudAnalysis} onChange={e => setCloudAnalysis(e.target.checked)} />
-        Also analyze in BotaniSense cloud
-      </label>
-
-      {msg && (
-        <div role="status" className={msg.ok ? 'text-fg-1' : 'text-red-300'}>
-          {msg.text}
+          <button
+            type="button"
+            disabled={targets.size === 0 || busy !== null}
+            onClick={addToDiaries}
+            className="rounded-md bg-accent-dark px-3.5 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+          >
+            {busy ?? (targets.size > 1 ? `Add to ${targets.size} diaries` : 'Add to diary')}
+          </button>
         </div>
-      )}
+      </div>
     </div>
   );
 }
