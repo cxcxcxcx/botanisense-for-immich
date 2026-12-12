@@ -148,6 +148,17 @@ export interface Taxonomy {
   family: TaxonomyEntry[];
 }
 
+/** Where each label starts in the whole sorted list (server
+ *  storage.scroll_index), for the grid's scroll bar. */
+export interface ScrollIndex {
+  /** month: labels "YYYY-MM"; pct: score deciles "90%"; position: none. */
+  kind: 'month' | 'pct' | 'position';
+  /** Rows (cards) in the whole list. */
+  n: number;
+  /** label null = no date / no score (always last). */
+  buckets: { label: string | null; start: number; count: number }[];
+}
+
 export interface ResultsResponse {
   scope: 'all';
   n_clusters: number;
@@ -160,6 +171,8 @@ export interface ResultsResponse {
   // card name ("Camellia"), for the grid title. Absent/empty for
   // unnamed clusters and other filters.
   cluster_name?: string;
+  /** With ?include_index=1. */
+  scroll_index?: ScrollIndex;
 }
 
 export interface LibraryNeighbor {
@@ -790,6 +803,8 @@ export interface BboxClusterItemsResponse {
   };
   items: BboxClusterItem[];
   pagination: Pagination;
+  /** With ?include_index=1. */
+  scroll_index?: ScrollIndex;
 }
 
 export interface BboxClusteringStatus {

@@ -414,7 +414,7 @@ export const getBboxClusters = () =>
 
 export const getBboxClusterItems = (
   clusterId: number,
-  q: { page?: number; page_size?: number; sort?: 'score' | 'time' | 'area' | 'yolo'; dedupe_assets?: boolean } = {},
+  q: { page?: number; page_size?: number; sort?: 'score' | 'time' | 'area' | 'yolo'; dedupe_assets?: boolean; include_index?: boolean } = {},
 ) =>
   fetchJson<BboxClusterItemsResponse>(`/api/bbox-clusters/${clusterId}`, {
     query: q,
@@ -422,7 +422,7 @@ export const getBboxClusterItems = (
 
 export const getClusterGroupItems = (
   groupId: number,
-  q: { page?: number; page_size?: number; sort?: 'score' | 'time' | 'area' | 'yolo' } = {},
+  q: { page?: number; page_size?: number; sort?: 'score' | 'time' | 'area' | 'yolo'; include_index?: boolean } = {},
 ) =>
   fetchJson<BboxClusterItemsResponse>(`/api/cluster-groups/${groupId}/items`, {
     query: q,

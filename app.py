@@ -1580,6 +1580,8 @@ async def cluster_group_items_endpoint(
     page: int = Query(default=0, ge=0),
     page_size: int = Query(default=60, ge=1, le=200),
     sort: str = Query(default="score", pattern="^(score|time|area|yolo)$"),
+    # Label positions for the grid scroll bar (first page only).
+    include_index: bool = Query(default=False),
 ) -> dict:
     """Paginated unified box+photo items for a super-group (fast, ~25 KB)."""
     families, solo = await _cluster_group_index()
@@ -1598,6 +1600,7 @@ async def cluster_group_items_endpoint(
                 page_size=page_size,
                 sort=sort,
                 dedupe_assets=True,
+                include_index=include_index,
             )
             if card is not None:
                 res["cluster"]["name"] = card["name"]
@@ -1789,6 +1792,8 @@ async def bbox_cluster_items_endpoint(
     page: int = Query(default=0, ge=0),
     page_size: int = Query(default=60, ge=1, le=200),
     sort: str = Query(default="score", pattern="^(score|time|area|yolo)$"),
+    # Label positions for the grid scroll bar (first page only).
+    include_index: bool = Query(default=False),
     dedupe_assets: bool = Query(default=True),
 ) -> dict:
     """Paginated plant crops inside one box cluster."""
@@ -1801,6 +1806,7 @@ async def bbox_cluster_items_endpoint(
                 page_size=page_size,
                 sort=sort,
                 dedupe_assets=dedupe_assets,
+                include_index=include_index,
             )
 
     return await asyncio.to_thread(_build)
@@ -2597,7 +2603,10 @@ async def get_results(
     # server order) and resort the page slice client-side via
     # Grid.sortRows. 'rank' remains in the pattern for users who
     # explicitly ask for Immich's search rank.
-    sort: str = Query(default="time", pattern="^(rank|time|added)$"),
+    sort: str = Query(default="time", pattern="^(rank|time|added|plantae|score)$"),
+    # Label positions of the whole sorted list, for the grid scroll bar.
+    # The client asks once (first page) per filter/sort.
+    include_index: bool = Query(default=False),
     # Include the whole-library species/genus/family summary. It is
     # ~2.6 MB of JSON (459 KB gzipped) and only the Level-1 filter cards
     # render it, but it used to ride on EVERY response — including the
@@ -2683,6 +2692,8 @@ async def get_results(
             "total_pages": (total_reps + page_size - 1) // page_size if total_reps else 0,
         }
         payload["taxonomy"] = await _taxonomy_payload(plantae) if include_taxonomy else {}
+        if include_index:
+            payload["scroll_index"] = storage.scroll_index(all_results, sort)
         if cluster_id is not None:
             payload["cluster_name"] = await _cluster_display_name(cluster_id)
         return payload
@@ -2809,6 +2820,20 @@ async def get_results(
                 without_ts = [r for r in results if not r.get("first_seen_at")]
                 with_ts.sort(key=lambda r: r["first_seen_at"], reverse=True)
                 results = with_ts + without_ts
+            elif sort in ("plantae", "score"):
+                # Whole-list sorts. They used to be applied client-side to
+                # the loaded pages only, so page 2 could outrank page 1.
+                # Rows without a score go last (stable sort keeps rank order
+                # within ties).
+                def _key(r: dict) -> float:
+                    if sort == "plantae":
+                        v = (r.get("taxon_scores") or {}).get("Plantae")
+                    else:
+                        preds = r.get("top_predictions") or []
+                        v = preds[0].get("score") if preds else None
+                    return -(v if v is not None else -1.0)
+
+                results.sort(key=_key)
             start = page * page_size
             end = start + page_size
             page_results = results[start:end]
@@ -2842,6 +2867,8 @@ async def get_results(
     # Taxonomy is per-request, not per-cache-entry: only the Level-1
     # filter cards ask for it, and they ask once per plantae tier.
     payload["taxonomy"] = await _taxonomy_payload(plantae) if include_taxonomy else {}
+    if include_index and "results" in payload and not payload.get("error"):
+        payload["scroll_index"] = storage.scroll_index(results, sort)
     return payload
 
 

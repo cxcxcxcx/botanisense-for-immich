@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SortPicker } from './SortPicker';
 import { getClusterGroups, getResults } from '../api/endpoints';
 import { ApiError } from '../api/client';
-import type { ClusterGroup, Pagination as PaginationType, ResultRow, ResultsResponse } from '../api/types';
+import type { ClusterGroup, ResultRow, ResultsResponse } from '../api/types';
 import { useFilters, type SortMode } from '../state/AppContext';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import { navigate } from '../hooks/useRoute';
 import { Card } from './Card';
-import { Pagination } from './Pagination';
+import { ScrollScrubber } from './ScrollScrubber';
+import { useWindowedPages } from '../hooks/useWindowedPages';
 import { FilterModal } from './FilterModal';
 import { LocationMapView, type MapScope } from './LocationMapView';
 import { Modal } from './Modal';
@@ -32,59 +33,73 @@ const SORT_OPTIONS: { value: SortMode; label: string }[] = [
   { value: 'rank',    label: 'Immich search rank' },
 ];
 
-function sortRows(
-  rows: ResultRow[],
-  sort: 'rank' | 'plantae' | 'score' | 'time' | 'added',
-): ResultRow[] {
-  if (sort === 'plantae') {
-    return [...rows].sort((a, b) => (b.taxon_scores?.Plantae ?? -1) - (a.taxon_scores?.Plantae ?? -1));
-  }
-  if (sort === 'score') {
-    return [...rows].sort((a, b) => (b.top_predictions[0]?.score ?? -1) - (a.top_predictions[0]?.score ?? -1));
-  }
-  if (sort === 'time') {
-    return [...rows].sort((a, b) => {
-      const av = a.captured_at ?? '';
-      const bv = b.captured_at ?? '';
-      if (!av && bv) return 1;
-      if (av && !bv) return -1;
-      return bv.localeCompare(av);
-    });
-  }
-  if (sort === 'added') {
-    return [...rows].sort((a, b) => {
-      const av = a.first_seen_at ?? '';
-      const bv = b.first_seen_at ?? '';
-      if (!av && bv) return 1;
-      if (av && !bv) return -1;
-      return bv.localeCompare(av);
-    });
-  }
-  return rows;
-}
-
 export function Grid() {
   const filters = useFilters();
   const setFilters = useUrlFilters();
   const push = useToasts();
-  // Last single-page response from /api/results. The render loop uses
-  // `accumulated` (all pages fetched so far) instead; `data` is kept
-  // for the pagination control and the loading/error state machine.
-  const [data, setData] = useState<ResultsResponse | null>(null);
-  const [error, setError] = useState<Error | null>(null);
-  const [loading, setLoading] = useState(true);
   const [filterModalOpen, setFilterModalOpen] = useState(false);
   // Scoped map dialog: "show me where these filtered photos are" without
   // turning the independent Map tab into a filtered view.
   const [mapOpen, setMapOpen] = useState(false);
-  // UX-23 — infinite scroll accumulator. Reset by runFetch on any
-  // filter change. Appended to by loadMore when the bottom sentinel
-  // scrolls into view.
-  const [accumulated, setAccumulated] = useState<ResultRow[]>([]);
-  const [loadingMore, setLoadingMore] = useState(false);
-  // Guard against firing loadMore while a request is already in flight.
-  const loadingMoreRef = useRef(false);
-  const reqIdRef = useRef(0);
+
+  // The list as the server sorts it (every sort is server-side, so a page
+  // is a true slice and the scroll bar can jump anywhere).
+  const query = useMemo(
+    () => ({
+      cluster_id: filters.cluster_id,
+      cluster_group: filters.supergroup,
+      species: filters.species,
+      genus: filters.genus,
+      family: filters.family,
+      // Top-level facets, independent of group_by. has_person 0/1 is an
+      // exact match (unscanned rows excluded); plantae narrows by tier.
+      has_person: filters.has_person,
+      plantae: filters.plantae,
+      // Manual opt-in for the all-view: default false (plants only).
+      include_non_plants: filters.include_non_plants,
+      // Map click-through: keep only assets within the place's radius.
+      near_lat: filters.near_lat,
+      near_lng: filters.near_lng,
+      near_radius: filters.near_radius,
+      place_id: filters.place_id,
+      place_granularity: filters.place_granularity,
+      place_min_photos: filters.place_min_photos,
+      sort: filters.sort,
+    }),
+    [
+      filters.cluster_id, filters.supergroup, filters.species, filters.genus, filters.family,
+      filters.has_person, filters.plantae, filters.include_non_plants,
+      filters.near_lat, filters.near_lng, filters.near_radius,
+      filters.place_id, filters.place_granularity, filters.place_min_photos,
+      filters.sort,
+    ],
+  );
+  const fetchPage = useCallback(
+    (page: number, withIndex: boolean) =>
+      getResults({ ...query, page, page_size: filters.page_size, include_index: withIndex || undefined }).then(r => ({
+        items: r.results ?? [],
+        pagination: r.pagination,
+        scroll_index: r.scroll_index,
+        raw: r,
+      })),
+    [query, filters.page_size],
+  );
+  const list = useWindowedPages<ResultRow, ResultsResponse>({
+    fetchPage,
+    pageSize: filters.page_size,
+    listKey: JSON.stringify(query) + `:${filters.page_size}`,
+    // A deep link to ?page=N starts the window there.
+    startPage: filters.page,
+    // 5xx → toast with Retry. 401/403 are owned by HealthBanner (it polls
+    // /api/health and shows a red banner), so no double toast.
+    onError: e => {
+      if (e instanceof ApiError && e.status >= 500) {
+        push({ kind: 'error', message: `Server error: ${e.detail || 'HTTP ' + e.status}` }, 6000);
+      }
+    },
+  });
+  const data = list.meta;
+  const { loading, error } = list;
 
   // Super-group browse: Grid owns the /api/cluster-groups fetch — the
   // back-bar needs the family NAME (not just "#4"), and the member strip
@@ -154,170 +169,20 @@ export function Grid() {
     navigate('browse-list');
   };
 
-  // Server-side sorts: 'time' and 'added' need to be sent to the
-  // server so the page slice is the actual most-recent-N photos
-  // (not the top-N by rank re-sorted). Client-side sorts
-  // ('plantae', 'score') and the default 'rank' don't need a param.
-  const serverSort = filters.sort === 'time' || filters.sort === 'added' ? filters.sort : 'rank';
-  const runFetch = useCallback(() => {
-    const reqId = ++reqIdRef.current;
-    setLoading(true);
-    setData(null);
-    setError(null);
-    // Filter change → start the infinite-scroll accumulator from
-    // scratch. The next /api/results payload lands in `accumulated`
-    // below; loadMore appends subsequent pages.
-    setAccumulated([]);
-    getResults({
-      page: filters.page,
-      page_size: filters.page_size,
-      cluster_id: filters.cluster_id,
-      cluster_group: filters.supergroup,
-      species: filters.species,
-      genus: filters.genus,
-      family: filters.family,
-      // Top-level facet — independent of group_by. Pass through
-      // unchanged; backend treats 0/1 as exact-match on assets.has_person
-      // and excludes unscanned (NULL) rows from both.
-      has_person: filters.has_person,
-      // Plantae-tier facet — same idea, also top-level. Lets the user
-      // narrow the grid to plants / uncertain / non-plants without
-      // picking a cluster or taxon.
-      plantae: filters.plantae,
-      // Manual opt-in for the all-view: default false (plants only).
-      // Explicit `plantae` tiers always win server-side, so sending
-      // the flag alongside a tier is a no-op there.
-      include_non_plants: filters.include_non_plants,
-      // Map click-through: keep only assets within the place's radius.
-      // All three travel together (useUrlFilters only parses a complete
-      // lat+lng pair; the radius falls back to 150 m).
-      near_lat: filters.near_lat,
-      near_lng: filters.near_lng,
-      near_radius: filters.near_radius,
-      place_id: filters.place_id,
-      place_granularity: filters.place_granularity,
-      place_min_photos: filters.place_min_photos,
-      sort: serverSort,
-    })
-      .then(r => {
-        if (reqId !== reqIdRef.current) return;
-        setData(r);
-        setError(null);
-        // Seed the accumulator with the first page. Empty filters +
-        // page=0 → infinite-scroll mode; anything else (URL deep-link
-        // to page > 0) is single-page and the user can paginate.
-        setAccumulated(r.results);
-      })
-      .catch(e => {
-        if (reqId !== reqIdRef.current) return;
-        setError(e);
-        // Surface 5xx as a structured toast so the user can retry
-        // without scrolling back up to the grid. 401/403 are owned by
-        // HealthBanner (it polls /api/health and renders a red banner
-        // when the API key is invalid) so we don't double-toast.
-        if (e instanceof ApiError && e.status >= 500) {
-          push({
-            kind: 'error',
-            message: `Server error: ${e.detail || 'HTTP ' + e.status}`,
-            action: { label: 'Retry', onClick: runFetch },
-          }, 6000);
-        }
-      })
-      .finally(() => { if (reqId === reqIdRef.current) setLoading(false); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    filters.page, filters.page_size,
-    filters.cluster_id, filters.supergroup, filters.species, filters.genus, filters.family,
-    filters.has_person, filters.plantae,
-    filters.include_non_plants,
-    // Map place filters: a marker click in the scoped modal changes only
-    // these, so they must re-run the fetch even when taxonomy is unchanged.
-    filters.near_lat, filters.near_lng, filters.near_radius,
-    filters.place_id, filters.place_granularity, filters.place_min_photos,
-    filters.sort,
-  ]);
+  const rowIds = useMemo(() => list.items.map(r => r.asset_id), [list.items]);
 
-  // Append-next-page for infinite scroll. Skipped when:
-  //   - filters.page > 0 (URL deep-link to a non-first page → user is
-  //     in single-page mode; don't auto-fetch ahead)
-  //   - already loading
-  //   - data is null (first page hasn't landed yet)
-  //   - no more pages (data.pagination.page + 1 >= total_pages)
-  const loadMore = useCallback(() => {
-    if (!data) return;
-    if (filters.page > 0) return;
-    if (loadingMoreRef.current) return;
-    const nextPage = data.pagination.page + 1;
-    if (nextPage >= data.pagination.total_pages) return;
-    loadingMoreRef.current = true;
-    setLoadingMore(true);
-    // Snapshot the request generation at start. If a filter change
-    // triggers runFetch (which bumps reqIdRef and clears the grid)
-    // while this page is in flight, the late response must NOT land —
-    // otherwise old-filter photos get appended onto the new filter's
-    // rows and the pagination/total come from the stale query.
-    const myReqId = reqIdRef.current;
-    getResults({
-      page: nextPage,
-      page_size: filters.page_size,
-      cluster_id: filters.cluster_id,
-      cluster_group: filters.supergroup,
-      species: filters.species,
-      genus: filters.genus,
-      family: filters.family,
-      has_person: filters.has_person,
-      plantae: filters.plantae,
-      include_non_plants: filters.include_non_plants,
-      near_lat: filters.near_lat,
-      near_lng: filters.near_lng,
-      near_radius: filters.near_radius,
-      place_id: filters.place_id,
-      place_granularity: filters.place_granularity,
-      place_min_photos: filters.place_min_photos,
-      sort: serverSort,
-    })
-      .then(r => {
-        if (reqIdRef.current !== myReqId) return;
-        setData(r);
-        setAccumulated(prev => [...prev, ...r.results]);
-      })
-      .catch(e => {
-        if (reqIdRef.current !== myReqId) return;
-        if (e instanceof ApiError && e.status >= 500) {
-          push({
-            kind: 'error',
-            message: `Server error: ${e.detail || 'HTTP ' + e.status}`,
-            action: { label: 'Retry', onClick: loadMore },
-          }, 6000);
-        }
-      })
-      .finally(() => {
-        loadingMoreRef.current = false;
-        setLoadingMore(false);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, filters.page, filters.page_size, filters.cluster_id, filters.supergroup, filters.species, filters.genus, filters.family, filters.has_person, filters.plantae, filters.include_non_plants, filters.sort]);
-
+  // Load the next page near the bottom, the previous one near the top
+  // (after a jump). Re-checked after every load: a short page can leave
+  // the sentinel in view.
+  const [bottomRef, bottomVisible] = useIntersectionObserver<HTMLDivElement>({ rootMargin: '600px 0px' });
+  const [topRef, topVisible] = useIntersectionObserver<HTMLDivElement>({ rootMargin: '600px 0px' });
   useEffect(() => {
-    runFetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runFetch]);
-
-  // Bottom-of-grid sentinel for infinite scroll. Only meaningful when
-  // the user is on the first page (deep-links to page > 0 stay in
-  // single-page mode).
-  const [sentinelRef, sentinelVisible] = useIntersectionObserver<HTMLDivElement>(
-    { rootMargin: '300px 0px' },
-  );
+    if (bottomVisible && !list.busy && !list.loading) list.loadNext();
+  }, [bottomVisible, list.busy, list.loading, list.items.length, list.loadNext]);
   useEffect(() => {
-    if (sentinelVisible && !loadingMore) loadMore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sentinelVisible]);
-
-  const sortedRows = useMemo(() => {
-    return sortRows(accumulated, filters.sort);
-  }, [accumulated, filters.sort]);
-  const rowIds = useMemo(() => sortedRows.map(r => r.asset_id), [sortedRows]);
+    if (topVisible && !list.busy && !list.loading) list.loadPrev();
+  }, [topVisible, list.busy, list.loading, list.firstPage, list.loadPrev]);
+  const showScrubber = !!list.index && list.index.n > filters.page_size * 2;
 
   const filtersActive = filters.plantae != null || filters.has_person != null;
 
@@ -417,12 +282,12 @@ export function Grid() {
           <button
             type="button"
             className="mt-3 px-2.5 py-1 rounded border border-[#a44] bg-transparent text-red-300 text-sm hover:bg-[#3a1414]"
-            onClick={runFetch}
+            onClick={list.restart}
           >
             Retry
           </button>
         </div>
-      ) : !data || data.results.length === 0 ? (
+      ) : !data || list.items.length === 0 ? (
         // Two distinct empty states: filtered-out (filters active, no
         // matches) vs unfiltered (DB empty). The filtered-out branch
         // shows why nothing matched and offers a one-click escape.
@@ -450,33 +315,35 @@ export function Grid() {
           {/* Responsive column count — packs more thumbnails on wider
               screens. Photo cards are now aspect-square (per the
               mock), so 8 columns fits comfortably at 2xl. */}
-          <div className="p-0.5 sm:p-2">
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 2xl:grid-cols-8 gap-0.5 sm:gap-2">
-              {sortedRows.map(r => (
-                <Card key={r.asset_id} row={r} siblings={rowIds} />
-              ))}
-            </div>
-            {/* Infinite-scroll sentinel — observed by useIntersectionObserver.
-                Mounted only on the first page (deep-links to page > 0
-                stay in single-page mode, no sentinel). */}
-            {filters.page === 0 && (
-              <div
-                ref={sentinelRef}
-                className="h-10 flex items-center justify-center text-[11px] text-fg-1"
-                aria-live="polite"
-              >
-                {loadingMore
-                  ? 'Loading…'
-                  : data && data.pagination.page + 1 >= data.pagination.total_pages
-                  ? `End of results · ${accumulated.length.toLocaleString()} photos`
-                  : `Scroll to load more · ${accumulated.length.toLocaleString()} / ${data?.pagination.total.toLocaleString() ?? '?'}`}
+          <div className={`p-0.5 sm:p-2 ${showScrubber ? 'pr-9 sm:pr-14' : ''}`}>
+            {list.hasPrev && (
+              <div ref={topRef} className="h-10 flex items-center justify-center text-[11px] text-fg-2">
+                {list.busy === 'prev' ? 'Loading…' : ''}
               </div>
             )}
-            {/* Pagination still rendered for URL deep-links to page > 0
-                (manual page navigation case). Hidden when infinite-scroll
-                mode is in effect. */}
-            {filters.page > 0 && <Pagination data={data.pagination} />}
+            <div
+              ref={list.containerRef}
+              className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 2xl:grid-cols-8 gap-0.5 sm:gap-2"
+            >
+              {list.items.map((r, i) => (
+                <Card key={r.asset_id} row={r} siblings={rowIds} pos={list.baseOffset + i} />
+              ))}
+            </div>
+            <div
+              ref={bottomRef}
+              className="h-10 flex items-center justify-center text-[11px] text-fg-1"
+              aria-live="polite"
+            >
+              {list.busy === 'next'
+                ? 'Loading…'
+                : !list.hasNext
+                  ? `End of results · ${(list.index?.n ?? list.baseOffset + list.items.length).toLocaleString()} photos`
+                  : ''}
+            </div>
           </div>
+          {showScrubber && (
+            <ScrollScrubber index={list.index!} position={list.position} onJump={list.jumpTo} busy={list.busy === 'jump'} />
+          )}
         </>
       )}
 

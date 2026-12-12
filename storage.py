@@ -5217,6 +5217,55 @@ def bbox_cluster_summary(conn: sqlite3.Connection) -> dict:
     }
 
 
+def _decile_label(v: float | None) -> str | None:
+    if v is None:
+        return None
+    return f"{min(90, int(max(0.0, float(v)) * 10) * 10)}%"
+
+
+def scroll_index(rows: list[dict], sort: str) -> dict:
+    """Where each label starts in an already-sorted list, for the grid's
+    scroll bar: consecutive rows sharing a label collapse into one bucket.
+
+    kind 'month' labels are "YYYY-MM" (None = no date, always last);
+    kind 'pct' labels are score deciles ("90%" = 0.90-1.00). Sorts with no
+    meaningful label (Immich rank, crop area) return kind 'position' and
+    no buckets — the bar then shows positions only.
+    """
+    def plantae(r: dict) -> float | None:
+        return (r.get("taxon_scores") or {}).get("Plantae")
+
+    def top1(r: dict) -> float | None:
+        preds = r.get("top_predictions") or []
+        return preds[0].get("score") if preds else None
+
+    month_keys = {
+        "time": lambda r: (r.get("captured_at") or "")[:7] or None,
+        "added": lambda r: (r.get("first_seen_at") or "")[:7] or None,
+    }
+    pct_keys = {
+        "plantae": lambda r: _decile_label(plantae(r)),
+        # Photo grid rows carry top_predictions; box-cluster items carry
+        # species_score / yolo_score directly.
+        "score": lambda r: _decile_label(r["species_score"] if "species_score" in r else top1(r)),
+        "yolo": lambda r: _decile_label(r.get("yolo_score")),
+    }
+    if sort in month_keys:
+        kind, key = "month", month_keys[sort]
+    elif sort in pct_keys:
+        kind, key = "pct", pct_keys[sort]
+    else:
+        return {"kind": "position", "n": len(rows), "buckets": []}
+    buckets: list[dict] = []
+    for i, r in enumerate(rows):
+        label = key(r)
+        if buckets and buckets[-1]["label"] == label:
+            buckets[-1]["count"] += 1
+        else:
+            buckets.append({"label": label, "start": i, "count": 1})
+    return {"kind": kind, "n": len(rows), "buckets": buckets}
+
+
 def get_bbox_cluster_items(
     conn: sqlite3.Connection,
     cluster_id: int | list[int],
@@ -5225,6 +5274,7 @@ def get_bbox_cluster_items(
     page_size: int = 60,
     sort: str = "score",
     dedupe_assets: bool = True,
+    include_index: bool = False,
 ) -> dict:
     """Paginated items belonging to one unified box+photo cluster (or a list
     of cluster_ids for a super-group).
@@ -5469,7 +5519,7 @@ def get_bbox_cluster_items(
         info = names.get(primary_cid, {}) if len(cids) == 1 else {}
         cluster_name = info.get("name") or f"Cluster #{primary_cid}"
 
-    return {
+    out = {
         "cluster": {
             "cluster_id": primary_cid,
             "name": cluster_name,
@@ -5488,6 +5538,9 @@ def get_bbox_cluster_items(
             "total_pages": total_pages,
         },
     }
+    if include_index:
+        out["scroll_index"] = scroll_index(items, sort)
+    return out
 
 
 # ---------- BotaniSense diary links -----------------------------------------

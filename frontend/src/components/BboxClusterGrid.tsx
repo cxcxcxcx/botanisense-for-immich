@@ -6,7 +6,7 @@
 //     the card, with a Picture-in-Picture (PiP) whole-photo inset in the
 //     bottom-right corner highlighting where the crop sits in the full image.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SortPicker } from './SortPicker';
 import { getBboxClusterItems, getClusterGroupItems, getClusterGroups } from '../api/endpoints';
 import type { BboxClusterBox, BboxClusterItem, BboxClusterItemsResponse, ClusterGroup } from '../api/types';
@@ -17,9 +17,13 @@ import { navigate } from '../hooks/useRoute';
 import { formatPct } from '../lib/format';
 import { thumbUrl } from '../lib/thumb';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
+import { useWindowedPages } from '../hooks/useWindowedPages';
+import { ScrollScrubber } from './ScrollScrubber';
 import { GroupMembersStrip, RelatedClusters } from './RelatedClusters';
 
 type BboxSort = 'score' | 'time' | 'area' | 'yolo';
+
+const PAGE_SIZE = 60;
 
 const SORT_OPTIONS: { value: BboxSort; label: string }[] = [
   { value: 'score', label: 'ID confidence ↓' },
@@ -45,14 +49,7 @@ export function BboxClusterGrid() {
   const isSuper = filters.group_by === 'supergroup' && filters.supergroup != null;
   const targetId = isSuper ? filters.supergroup : filters.cluster_id;
   const [sort, setSort] = usePersistedState<BboxSort>(SORT_STORAGE_KEY, 'score', isBboxSort);
-  const [data, setData] = useState<BboxClusterItemsResponse | null>(null);
   const [groupsData, setGroupsData] = useState<ClusterGroup[] | null>(null);
-  const [items, setItems] = useState<BboxClusterItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const loadingMoreRef = useRef(false);
-  const reqIdRef = useRef(0);
 
   useEffect(() => {
     if (!isSuper) { setGroupsData(null); return; }
@@ -72,65 +69,35 @@ export function BboxClusterGrid() {
   }, [groupsData, isSuper, filters.supergroup]);
 
   const fetchPage = useCallback(
-    (page: number, pageSize: number) => {
+    (page: number, withIndex: boolean) => {
       if (targetId == null) return Promise.reject(new Error('missing id'));
-      return isSuper
-        ? getClusterGroupItems(targetId, { page, page_size: pageSize, sort })
-        : getBboxClusterItems(targetId, { page, page_size: pageSize, sort, dedupe_assets: true });
+      const q = { page, page_size: PAGE_SIZE, sort, include_index: withIndex || undefined };
+      const req = isSuper ? getClusterGroupItems(targetId, q) : getBboxClusterItems(targetId, { ...q, dedupe_assets: true });
+      return req.then(r => ({ items: r.items, pagination: r.pagination, scroll_index: r.scroll_index, raw: r }));
     },
     [isSuper, targetId, sort],
   );
+  const list = useWindowedPages<BboxClusterItem, BboxClusterItemsResponse>({
+    fetchPage,
+    pageSize: PAGE_SIZE,
+    listKey: `${isSuper ? 'g' : 'c'}:${targetId}:${sort}`,
+    enabled: targetId != null,
+  });
+  const data = list.meta;
+  const items = list.items;
+  const { loading } = list;
+  const error = list.error?.message ?? null;
+  const ids = useMemo(() => items.map(i => i.asset_id), [items]);
 
-  const runFetch = useCallback(() => {
-    if (targetId == null) return;
-    const reqId = ++reqIdRef.current;
-    setLoading(true);
-    setError(null);
-    setItems([]);
-    fetchPage(0, 60)
-      .then(r => {
-        if (reqId !== reqIdRef.current) return;
-        setData(r);
-        setItems(r.items);
-      })
-      .catch(e => {
-        if (reqId !== reqIdRef.current) return;
-        setError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (reqId === reqIdRef.current) setLoading(false);
-      });
-  }, [targetId, fetchPage]);
-
+  const [bottomRef, bottomVisible] = useIntersectionObserver<HTMLDivElement>({ rootMargin: '600px 0px' });
+  const [topRef, topVisible] = useIntersectionObserver<HTMLDivElement>({ rootMargin: '600px 0px' });
   useEffect(() => {
-    runFetch();
-  }, [runFetch]);
-
-  const loadMore = useCallback(() => {
-    if (targetId == null || !data || loadingMoreRef.current) return;
-    const nextPage = data.pagination.page + 1;
-    if (nextPage >= data.pagination.total_pages) return;
-    loadingMoreRef.current = true;
-    setLoadingMore(true);
-    const reqId = reqIdRef.current;
-    fetchPage(nextPage, data.pagination.page_size)
-      .then(r => {
-        if (reqId !== reqIdRef.current) return;
-        setData(r);
-        setItems(prev => [...prev, ...r.items]);
-      })
-      .catch(() => {})
-      .finally(() => {
-        loadingMoreRef.current = false;
-        setLoadingMore(false);
-      });
-  }, [targetId, data, fetchPage]);
-
-  const [sentinelRef, isSentinelVisible] = useIntersectionObserver<HTMLDivElement>();
-
+    if (bottomVisible && !list.busy && !loading) list.loadNext();
+  }, [bottomVisible, list.busy, loading, items.length, list.loadNext]);
   useEffect(() => {
-    if (isSentinelVisible && !loading) loadMore();
-  }, [isSentinelVisible, loading, loadMore]);
+    if (topVisible && !list.busy && !loading) list.loadPrev();
+  }, [topVisible, list.busy, loading, list.firstPage, list.loadPrev]);
+  const showScrubber = !!list.index && list.index.n > PAGE_SIZE * 2;
 
   const handleBack = () => {
     if (isSuper) setFilters({ supergroup: undefined, page: 0 });
@@ -201,7 +168,7 @@ export function BboxClusterGrid() {
       ) : null}
 
       {/* Photo-merged grid */}
-      <div className="p-2 sm:p-3">
+      <div className={`p-2 sm:p-3 ${showScrubber ? 'pr-9 sm:pr-14' : ''}`}>
         {loading && (
           <div className="p-10 text-center text-fg-1 text-sm">Loading photos…</div>
         )}
@@ -215,23 +182,35 @@ export function BboxClusterGrid() {
         )}
         {!loading && !error && items.length > 0 && (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-2.5">
-              {items.map(item => (
+            {list.hasPrev && (
+              <div ref={topRef} className="h-10 text-center text-xs text-fg-2">
+                {list.busy === 'prev' ? 'Loading…' : ''}
+              </div>
+            )}
+            <div
+              ref={list.containerRef}
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-2.5"
+            >
+              {items.map((item, i) => (
                 <BboxPhotoCard
                   key={item.asset_id}
                   item={item}
-                  onOpen={() => dispatch({ type: 'OPEN_MODAL', assetId: item.asset_id, siblings: items.map(i => i.asset_id) })}
+                  pos={list.baseOffset + i}
+                  onOpen={() => dispatch({ type: 'OPEN_MODAL', assetId: item.asset_id, siblings: ids })}
                 />
               ))}
             </div>
-            {data && data.pagination.page + 1 < data.pagination.total_pages && (
-              <div ref={sentinelRef} className="py-6 text-center text-xs text-fg-2">
-                {loadingMore ? 'Loading more photos…' : 'Scroll for more'}
+            {list.hasNext && (
+              <div ref={bottomRef} className="py-6 text-center text-xs text-fg-2">
+                {list.busy === 'next' ? 'Loading more photos…' : ''}
               </div>
             )}
           </>
         )}
       </div>
+      {showScrubber && (
+        <ScrollScrubber index={list.index!} position={list.position} onJump={list.jumpTo} busy={list.busy === 'jump'} />
+      )}
     </div>
   );
 }
@@ -317,7 +296,7 @@ function PhotoWithBoxes({
   );
 }
 
-function BboxPhotoCard({ item, onOpen }: { item: BboxClusterItem; onOpen: () => void }) {
+function BboxPhotoCard({ item, onOpen, pos }: { item: BboxClusterItem; onOpen: () => void; pos: number }) {
   const [cropLoaded, setCropLoaded] = useState(false);
   const boxes = item.boxes?.length ? item.boxes : [];
   const isWholePhoto = item.kind === 'photo' || boxes.length === 0;
@@ -330,6 +309,7 @@ function BboxPhotoCard({ item, onOpen }: { item: BboxClusterItem; onOpen: () => 
     <button
       type="button"
       onClick={onOpen}
+      data-pos={pos}
       className="group text-left rounded-lg border border-line2 bg-bg-1 overflow-hidden hover:border-accent transition-colors flex flex-col"
       title={`${item.species || item.label}${item.common_name ? ` (${item.common_name})` : ''} · ${isWholePhoto ? 'whole-photo fallback' : `${boxes.length} box${boxes.length === 1 ? '' : 'es'} in this cluster`} · ${item.original_file_name}${item.is_new_asset ? ' · Not in any whole-image cluster' : ''}`}
     >

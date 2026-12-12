@@ -9,9 +9,11 @@ interface Props {
   row: ResultRow;
   /** Grid order, so the viewer can step to the previous/next photo. */
   siblings?: string[];
+  /** Global position in the list (windowed grids find cards by it). */
+  pos?: number;
 }
 
-export function Card({ row, siblings }: Props) {
+export function Card({ row, siblings, pos }: Props) {
   const { dispatch } = useApp();
   const selection = useSelection();
   const selected = selection.has(row.asset_id);
@@ -45,6 +47,7 @@ export function Card({ row, siblings }: Props) {
   return (
     <article
       id={`card-${row.asset_id}`}
+      data-pos={pos}
       onClick={handleOpen}
       className={`photo-card ${selected ? 'ring-2 ring-accent' : ''}`}
     >
