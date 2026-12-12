@@ -30,6 +30,7 @@ import {
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useApp } from '../state/AppContext';
 import { navigate } from '../hooks/useRoute';
+import { useToasts } from './ToastProvider';
 
 interface ShelfTag extends PlantDiaryTag {
   lastEntryAt?: { toMillis?: () => number };
@@ -118,6 +119,9 @@ export default function BotanisenseAssetActions({ assetId, detail }: { assetId: 
   const { dispatch } = useApp();
   const [state, setState] = useState<{ uploaded: boolean; diaries: ShelfTag[] } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [cloudAnalysis] = usePersistedState('botanisense.diaryCloudAnalysis', false, isBool);
+  const push = useToasts();
 
   const load = useCallback(async (u: User) => {
     const [{ cloud_photo_ids }, tags] = await Promise.all([cloudPhotosForAsset(assetId), readPlantDiaries(u.uid)]);
@@ -136,6 +140,23 @@ export default function BotanisenseAssetActions({ assetId, detail }: { assetId: 
     dispatch({ type: 'CLOSE_MODAL' });
     if (id) window.location.hash = `botanisense/${encodeURIComponent(id)}`;
     else navigate('botanisense');
+  };
+
+  // Plain upload, no diary: same as the picker's "Upload only". A photo
+  // picked on its own is uploaded even with a person in it.
+  const upload = async (u: User) => {
+    if (uploading) return;
+    setUploading(true);
+    try {
+      const r = await importAssetToBotanisense(u, assetId, { allowPeople: true });
+      if (r.kind !== 'skipped-person' && cloudAnalysis) await requestCloudAnalysis(u, r.photoId).catch(() => undefined);
+      push({ kind: 'success', message: `Uploaded to BotaniSense${cloudAnalysis ? ' · sent for cloud analysis' : ''}.` }, 3500);
+      await load(u).catch(() => undefined);
+    } catch (e) {
+      push({ kind: 'error', message: `Upload failed: ${errText(e)}` }, 5000);
+    } finally {
+      setUploading(false);
+    }
   };
 
   if (user === undefined) return <div className="h-8" aria-hidden="true" />;
@@ -190,7 +211,28 @@ export default function BotanisenseAssetActions({ assetId, detail }: { assetId: 
           </button>
         ))
       ) : (
-        <span className="text-[12px] text-fg-2">{state.uploaded ? 'Uploaded · in no diary yet' : 'Not in BotaniSense yet'}</span>
+        state.uploaded ? (
+          <span className="text-[12px] text-fg-2">Uploaded · in no diary yet</span>
+        ) : (
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => upload(user)}
+            className="flex h-8 items-center gap-1.5 rounded-full border border-line2 px-3.5 text-[12.5px] text-fg-1 hover:border-accent hover:text-fg disabled:opacity-50"
+            title={
+              detail.has_person
+                ? 'Upload to BotaniSense without adding to a diary. This photo has a person in it.'
+                : 'Upload to BotaniSense without adding to a diary'
+            }
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            {uploading ? 'Uploading…' : 'Upload'}
+          </button>
+        )
       )}
       <DiaryPickerDialog
         open={pickerOpen}
