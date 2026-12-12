@@ -5,13 +5,15 @@
 // every row just to draw the map. This component is the presentation half:
 // OpenStreetMap tiles via Leaflet, one circle marker per place sized by
 // photo count. Clicking a marker opens a bottom sheet with that place's
-// photos *without leaving the map*; "Open in grid" is the escape hatch that
-// drops the place into the normal browse filters for the full grid.
+// photos *without leaving the map*. The sheet is a bounded preview (about
+// two rows); its one primary action, "See all N photos", drops the place
+// into the normal browse filters for the full grid. There is deliberately
+// no in-sheet "load more" — that read as a second way to do the same thing.
 //
 // Stack matches the Solar app this was ported from: Leaflet + OSM tiles,
 // no API key.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CircleMarker, TileLayer, Tooltip, useMap } from 'react-leaflet';
 import type { Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -52,8 +54,18 @@ const FALLBACK_ZOOM = 2;
 const MIN_RADIUS = 6;
 const MAX_RADIUS = 24;
 
-/** Photos loaded per page in the place sheet. */
-const PLACE_PAGE_SIZE = 60;
+/**
+ * Photos fetched for the place-sheet preview. The sheet shows two rows of
+ * however many columns fit (or a phone filmstrip); this is enough to fill
+ * two rows on a very wide screen, and doubles as the viewer's prev/next set.
+ */
+const PLACE_PREVIEW_FETCH = 48;
+/** Preview rows on wide screens, min tile edge (px) and tile gap (px). */
+const PREVIEW_ROWS = 2;
+const PREVIEW_TILE_MIN = 120;
+const PREVIEW_GAP = 6;
+/** Tiles in the phone filmstrip before the "+N" tile. */
+const PHONE_PREVIEW = 20;
 
 /** Viewport + granularity survive tab switches (per browser tab). */
 const MAP_VIEW_KEY = 'botanisense:map-view';
@@ -97,8 +109,87 @@ function fmtDate(iso: string | null): string {
 }
 
 /**
+ * Compact capture span for the place sheet: "Oct 2021 – Nov 2026", or the
+ * full date when every photo is from one day. (The marker tooltip keeps
+ * exact dates.)
+ */
+function fmtRange(start: string | null, end: string | null): string {
+  const parse = (iso: string | null) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const a = parse(start);
+  const b = parse(end);
+  const day = (d: Date) =>
+    d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  const month = (d: Date) => d.toLocaleDateString(undefined, { year: 'numeric', month: 'short' });
+  if (!a || !b) return a ? day(a) : b ? day(b) : '';
+  if (day(a) === day(b)) return day(a);
+  if (month(a) === month(b)) return month(a);
+  return `${month(a)} – ${month(b)}`;
+}
+
+/** 37.386°N 122.084°W — the closest thing to a place name we have. */
+function fmtCoords(lat: number, lng: number): string {
+  const ns = lat >= 0 ? 'N' : 'S';
+  const ew = lng >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(3)}°${ns} ${Math.abs(lng).toFixed(3)}°${ew}`;
+}
+
+/** Tracks a min-width media query (the `sm` breakpoint by default). */
+function useMinWidth(px = 640): boolean {
+  const query = `(min-width: ${px}px)`;
+  const [matches, setMatches] = useState(() =>
+    typeof window === 'undefined' || !window.matchMedia ? true : window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia(query);
+    const on = () => setMatches(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return matches;
+}
+
+const HOME_KM = 10;
+
+/**
+ * The places around "home": the place whose HOME_KM neighbourhood holds the
+ * most photos, plus every place in that neighbourhood. A library with a few
+ * trips abroad opens on where most photos were taken, not on a world view.
+ */
+export function homePoints(
+  points: Array<[number, number]>,
+  weights: number[],
+): Array<[number, number]> {
+  if (points.length <= 1) return points;
+  const near = (a: [number, number], b: [number, number]) => {
+    const dy = (a[0] - b[0]) * 111;
+    const dx = (a[1] - b[1]) * 111 * Math.cos((a[0] * Math.PI) / 180);
+    return dx * dx + dy * dy <= HOME_KM * HOME_KM;
+  };
+  let best = 0;
+  let bestW = -1;
+  points.forEach((p, i) => {
+    let w = 0;
+    points.forEach((q, j) => {
+      if (near(p, q)) w += weights[j] ?? 1;
+    });
+    if (w > bestW || (w === bestW && (weights[i] ?? 1) > (weights[best] ?? 1))) {
+      best = i;
+      bestW = w;
+    }
+  });
+  const center = points[best]!;
+  return points.filter((q) => near(center, q));
+}
+
+/**
  * Frame the markers on the **first** data load, then leave the viewport
- * alone.
+ * alone. The first frame is the home area (`homePoints`), not every place.
  *
  * The old version re-fit whenever `points` changed, which meant switching
  * the cluster radius (150 m → 1 km → 10 km) threw the user back to the world
@@ -113,24 +204,29 @@ function fmtDate(iso: string | null): string {
  */
 function FitToPlaces({
   points,
+  weights,
   singlePointZoom,
   initialView,
 }: {
   points: Array<[number, number]>;
+  /** Photos per point: the first view opens on the busiest area. */
+  weights: number[];
   singlePointZoom: number;
   initialView: SavedView | null;
 }) {
   const map = useMap();
   const pointsRef = useRef(points);
   pointsRef.current = points;
+  const weightsRef = useRef(weights);
+  weightsRef.current = weights;
   const fittedRef = useRef(false);
   const key = points.map((p) => p.join(',')).join(';');
 
   const fitOnce = () => {
     if (fittedRef.current) return;
-    const pts = pointsRef.current;
-    if (pts.length === 0) return;
+    if (pointsRef.current.length === 0) return;
     fittedRef.current = true;
+    const pts = homePoints(pointsRef.current, weightsRef.current);
     if (initialView) {
       map.setView([initialView.lat, initialView.lng], initialView.zoom, {
         animate: false,
@@ -236,7 +332,7 @@ export interface LocationMapViewProps {
   /** Read-only description of the scope, shown in the panel. */
   scopeLabel?: string;
   /**
-   * "Open in grid" handler. The scoped modal uses this to close itself and
+   * "See all N photos" handler. The scoped modal uses this to close itself and
    * land on the place's photos; the page variant defaults to URL filters +
    * navigation.
    */
@@ -287,8 +383,23 @@ export function LocationMapView({
   const [placeRows, setPlaceRows] = useState<ResultRow[]>([]);
   const [placeTotal, setPlaceTotal] = useState(0);
   const [placeLoading, setPlaceLoading] = useState(false);
-  const [placeLoadingMore, setPlaceLoadingMore] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
+  // Preview sizing: wide screens show PREVIEW_ROWS rows of as many columns
+  // as fit the sheet; phones show a one-row filmstrip.
+  const wide = useMinWidth(640);
+  const [stripEl, setStripEl] = useState<HTMLDivElement | null>(null);
+  const [previewCols, setPreviewCols] = useState(8);
+  useEffect(() => {
+    if (!stripEl) return;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w > 0) {
+        setPreviewCols(Math.max(3, Math.floor((w + PREVIEW_GAP) / (PREVIEW_TILE_MIN + PREVIEW_GAP))));
+      }
+    });
+    observer.observe(stripEl);
+    return () => observer.disconnect();
+  }, [stripEl]);
   // The controls panel is huge on a phone; start collapsed there and let the
   // compact summary pill expand it. Desktop starts open.
   const [panelOpen, setPanelOpen] = useState(() =>
@@ -313,7 +424,7 @@ export function LocationMapView({
   // same partition (granularity + min_photos must travel with it).
   const placeQuery = (page: number) => ({
     page,
-    page_size: PLACE_PAGE_SIZE,
+    page_size: PLACE_PREVIEW_FETCH,
     cluster_id,
     cluster_group: supergroup,
     species,
@@ -403,7 +514,7 @@ export function LocationMapView({
   ]);
 
   // Sheet contents follow the selected place (and the same filters that
-  // produced the marker). Page 0 only; "Load more" appends.
+  // produced the marker). One page only — the full set lives in the grid.
   useEffect(() => {
     if (!selected) {
       setPlaceRows([]);
@@ -452,6 +563,7 @@ export function LocationMapView({
     () => places.map((p) => [p.latitude, p.longitude] as [number, number]),
     [places],
   );
+  const weights = useMemo(() => places.map((p) => p.count), [places]);
   const maxCount = useMemo(
     () => places.reduce((max, p) => Math.max(max, p.count), 0),
     [places],
@@ -469,7 +581,7 @@ export function LocationMapView({
     map.fitBounds(points, { padding: [32, 32], maxZoom: 14, animate: true });
   };
 
-  /** Escape hatch: open this place in the full grid (filters + navigate). */
+  /** The sheet's primary action: this place in the full grid (filters + navigate). */
   const openInGrid = () => {
     if (!selected) return;
     if (onOpenInGrid) {
@@ -500,21 +612,6 @@ export function LocationMapView({
       page: 0,
     });
     navigate('browse-content');
-  };
-
-  const loadMorePlace = async () => {
-    if (!selected || placeLoadingMore || placeRows.length >= placeTotal) return;
-    setPlaceLoadingMore(true);
-    try {
-      const page = Math.floor(placeRows.length / PLACE_PAGE_SIZE);
-      const r = await getResults(placeQuery(page));
-      setPlaceRows((prev) => [...prev, ...r.results]);
-      setPlaceTotal(r.pagination.total);
-    } catch (e: unknown) {
-      setPlaceError(e instanceof Error ? e.message : 'Could not load more photos');
-    } finally {
-      setPlaceLoadingMore(false);
-    }
   };
 
   const runGuesses = async () => {
@@ -578,7 +675,7 @@ export function LocationMapView({
             attributionControl
           >
             <TileLayer attribution={OSM_ATTRIBUTION} url={OSM_TILE_URL} />
-            <FitToPlaces points={points} singlePointZoom={13} initialView={initialView} />
+            <FitToPlaces points={points} weights={weights} singlePointZoom={13} initialView={initialView} />
             {variant === 'page' && <PersistView />}
             <FocusPlace place={selected} />
             {places.map((place) => {
@@ -791,112 +888,183 @@ export function LocationMapView({
             </div>
           )}
 
-          {/* Place sheet — photos open here, over the map. The full grid is
-              still one click away ("Open in grid"). */}
-          {selected && (
-            <div className="absolute inset-x-0 bottom-6 z-[600] max-h-[40vh] sm:max-h-[47vh] flex flex-col rounded-t-xl border border-line2 bg-bg/95 backdrop-blur shadow-2xl">
-              <div className="flex items-start gap-3 px-3 pt-2 pb-2 border-b border-line shrink-0">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-fg text-sm font-semibold">
-                      {selected.count.toLocaleString()} photo
-                      {selected.count === 1 ? '' : 's'}
-                    </span>
-
+          {/* Place sheet — a bounded preview of the place's photos over the
+              map, with ONE way out to the full grid ("See all N photos"
+              in the header; the last tile repeats it as "+N"). */}
+          {selected && (() => {
+            const total = placeTotal || selected.count;
+            const slots = Math.min(
+              PLACE_PREVIEW_FETCH,
+              wide ? previewCols * PREVIEW_ROWS : PHONE_PREVIEW,
+            );
+            const overflow = total > slots;
+            const shown = placeRows.slice(0, overflow ? slots - 1 : slots);
+            const moreCount = total - shown.length;
+            const moreRow = overflow ? placeRows[shown.length] : undefined;
+            const range = fmtRange(selected.start, selected.end);
+            const meta: ReactNode[] = [];
+            if (range) meta.push(range);
+            if (selected.visits > 1) meta.push(`${selected.visits} visits`);
+            if (selected.guessed_count > 0) {
+              meta.push(
+                <span
+                  className="inline-flex items-center gap-1"
+                  title="Positions inferred from nearby GPS photos (amber dot on the tile)"
+                >
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#f59e0b]" />
+                  {selected.guessed_count.toLocaleString()} inferred
+                </span>,
+              );
+            }
+            const tileBase =
+              'group relative overflow-hidden rounded-lg bg-bg-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ' +
+              (wide ? 'aspect-square' : 'h-[104px] w-[104px] shrink-0 snap-start');
+            const totalLabel = total.toLocaleString();
+            return (
+            <div
+              className="absolute inset-x-2 bottom-7 z-[600] flex max-h-[calc(100%-4.5rem)] flex-col overflow-hidden rounded-2xl border border-line2 bg-bg/95 shadow-2xl backdrop-blur sm:inset-x-3"
+              role="dialog"
+              aria-label={`Photos at this place (${totalLabel})`}
+            >
+              <div className="shrink-0 px-3 pt-3 pb-2.5 sm:px-4">
+                <div className="flex items-start gap-2 sm:gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-fg-2">
+                      Place
+                      <span className="font-normal normal-case tracking-normal">
+                        {' · '}
+                        {fmtCoords(selected.latitude, selected.longitude)}
+                      </span>
+                    </div>
+                    <h3 className="m-0 mt-0.5 text-[15px] font-semibold leading-tight text-fg">
+                      {totalLabel} photo{total === 1 ? '' : 's'}
+                    </h3>
                   </div>
-                  <div className="text-[11px] text-fg-2">
-                    {fmtDate(selected.start)}
-                    {selected.end && selected.end !== selected.start
-                      ? ` – ${fmtDate(selected.end)}`
-                      : ''}
-                    {selected.visits > 1 ? ` · ${selected.visits} visits` : ''}
-                    {placeLoading ? ' · loading…' : ''}
-                  </div>
-                </div>
-                <div className="ml-auto flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    className="text-[11px] text-accent hover:text-accent-hover underline whitespace-nowrap"
+                    className="mt-0.5 flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent-dark px-3.5 text-[12.5px] font-medium text-white hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     onClick={openInGrid}
+                    title="Open every photo of this place in the photo grid"
                   >
-                    Open in grid →
+                    See all
+                    <span className="sm:hidden">{totalLabel}</span>
+                    <span className="hidden sm:inline">
+                      {totalLabel} photo{total === 1 ? '' : 's'}
+                    </span>
+                    <span aria-hidden="true">→</span>
                   </button>
                   <button
                     type="button"
                     aria-label="Close place"
                     title="Close"
-                    className="text-fg-1 hover:text-fg text-lg leading-none px-1"
+                    className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-1 hover:bg-bg-2 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     onClick={() => setSelected(null)}
                   >
-                    ×
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+                    </svg>
                   </button>
                 </div>
+                {meta.length > 0 && (
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12px] text-fg-1">
+                    {meta.map((m, k) => (
+                      <span key={k} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        {k > 0 && <span aria-hidden="true" className="text-fg-2">·</span>}
+                        {m}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {placeError ? (
-                <p className="px-3 py-4 text-xs text-score-red">{placeError}</p>
+                <p className="px-4 pb-4 text-xs text-score-red">{placeError}</p>
               ) : placeRows.length === 0 && !placeLoading ? (
-                <p className="px-3 py-4 text-xs text-fg-2">No photos match this place.</p>
+                <p className="px-4 pb-4 text-xs text-fg-2">No photos match this place.</p>
               ) : (
-                <>
-                  {/* Filmstrip on phones (one row, swipe sideways), grid
-                      on larger screens. Same nodes either way, so no
-                      duplicated image requests. `auto-rows-max` keeps
-                      rows at the tiles' square height: the sheet's
-                      max-height shrinks this box, and plain `auto` rows
-                      would squash to fit instead of scrolling. */}
-                  <div className="flex gap-1 p-2 overflow-x-auto sm:grid sm:grid-cols-6 lg:grid-cols-8 sm:auto-rows-max sm:overflow-y-auto sm:overflow-x-hidden">
-                    {placeRows.map((row) => (
-                      <button
-                        key={row.asset_id}
-                        type="button"
-                        title={
-                          row.location_guessed
-                            ? `${row.original_file_name} · location inferred from nearby GPS photos`
-                            : row.original_file_name
+                /* Wide: PREVIEW_ROWS rows of as many square tiles as fit.
+                   Phone: one swipeable row. Same nodes either way. */
+                <div
+                  ref={setStripEl}
+                  className={
+                    wide
+                      ? 'grid min-h-0 overflow-y-auto px-4 pb-4'
+                      : 'flex snap-x gap-1.5 overflow-x-auto px-3 pb-3'
+                  }
+                  style={
+                    wide
+                      ? {
+                          gridTemplateColumns: `repeat(${previewCols}, minmax(0, 1fr))`,
+                          gap: PREVIEW_GAP,
                         }
-                        className="relative h-24 w-24 shrink-0 overflow-hidden rounded bg-bg-2 border border-line2/60 focus:outline-none focus:ring-2 focus:ring-accent sm:h-auto sm:w-auto sm:aspect-square"
-                        onClick={() =>
-                          dispatch({
-                            type: 'OPEN_MODAL',
-                            assetId: row.asset_id,
-                            siblings: placeRows.map(r => r.asset_id),
-                          })
-                        }
-                      >
+                      : undefined
+                  }
+                >
+                  {placeLoading && placeRows.length === 0
+                    ? Array.from({ length: slots }, (_, k) => (
+                        <div key={k} aria-hidden="true" className={`${tileBase} animate-pulse`} />
+                      ))
+                    : shown.map((row) => (
+                        <button
+                          key={row.asset_id}
+                          type="button"
+                          title={
+                            row.location_guessed
+                              ? `${row.original_file_name} · location inferred from nearby GPS photos`
+                              : row.original_file_name
+                          }
+                          className={tileBase}
+                          onClick={() =>
+                            dispatch({
+                              type: 'OPEN_MODAL',
+                              assetId: row.asset_id,
+                              siblings: placeRows.map((r) => r.asset_id),
+                            })
+                          }
+                        >
+                          <img
+                            src={thumbUrl(row.asset_id, 'thumbnail')}
+                            alt=""
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
+                          />
+                          {row.location_guessed ? (
+                            <span
+                              className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#f59e0b] ring-1 ring-black/50"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </button>
+                      ))}
+                  {!(placeLoading && placeRows.length === 0) && overflow && (
+                    <button
+                      type="button"
+                      className={tileBase}
+                      onClick={openInGrid}
+                      aria-label={`See all ${totalLabel} photos in the grid`}
+                      title="Open every photo of this place in the photo grid"
+                    >
+                      {moreRow && (
                         <img
-                          src={thumbUrl(row.asset_id, 'thumbnail')}
+                          src={thumbUrl(moreRow.asset_id, 'thumbnail')}
                           alt=""
                           loading="lazy"
-                          className="h-full w-full object-cover"
+                          className="h-full w-full scale-110 object-cover blur-[2px]"
                         />
-                        {row.location_guessed ? (
-                          <span
-                            className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[#f59e0b] ring-1 ring-black/50"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                  {placeRows.length < placeTotal && (
-                    <div className="px-2 py-2 text-center border-t border-line shrink-0">
-                      <button
-                        type="button"
-                        className="text-[11px] text-accent hover:text-accent-hover underline disabled:opacity-50"
-                        onClick={loadMorePlace}
-                        disabled={placeLoadingMore}
-                      >
-                        {placeLoadingMore
-                          ? 'Loading…'
-                          : `Load more (${(placeTotal - placeRows.length).toLocaleString()} remaining)`}
-                      </button>
-                    </div>
+                      )}
+                      <span className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 text-white transition-colors group-hover:bg-black/70">
+                        <span className="text-[17px] font-semibold tabular-nums leading-none">
+                          +{moreCount.toLocaleString()}
+                        </span>
+                        <span className="mt-1 text-[11px] text-white/80">See all →</span>
+                      </span>
+                    </button>
                   )}
-                </>
+                </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 
@@ -904,7 +1072,7 @@ export function LocationMapView({
       <p className="hidden sm:block text-fg-2 text-[11px] mt-2">
         Photos are grouped by distance only — the same place visited in different
         months stays one marker. Click a marker to open its photos.
-        {' '}A small amber dot in the photo strip marks individual photos whose
+        {' '}A small amber dot on a photo in the place sheet marks individual photos whose
         position was inferred from nearby GPS shots; a real EXIF fix always wins.
       </p>
       )}
