@@ -1,42 +1,34 @@
-// Map view — geotagged photos grouped into "places" by distance alone.
+// Map view: photos with a location, grouped into places by distance and drawn
+// as round thumbnails that merge and split with the zoom.
 //
-// The grouping itself is server-side (`map_clusters.py` + /api/map/clusters)
-// because the DB is the source of truth and the browser should not download
-// every row just to draw the map. This component is the presentation half:
-// OpenStreetMap tiles via Leaflet, one circle marker per place sized by
-// photo count. Clicking a marker opens a bottom sheet with that place's
-// photos *without leaving the map*. The sheet is a bounded preview (about
-// two rows); its one primary action, "See all N photos", drops the place
-// into the normal browse filters for the full grid. There is deliberately
-// no in-sheet "load more" — that read as a second way to do the same thing.
-//
-// Stack matches the Solar app this was ported from: Leaflet + OSM tiles,
-// no API key.
-
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CircleMarker, TileLayer, Tooltip, useMap } from 'react-leaflet';
-import type { Map as LeafletMap } from 'leaflet';
+// The places come from the server (`map_clusters.py` + /api/map/clusters);
+// which of them share a marker is decided here, per zoom level
+// (lib/mapBubbles). Clicking a marker that covers a wide area zooms into it;
+// a compact one opens the place panel: its dates, the plants photographed
+// there and a preview of the photos, without leaving the map. "See all"
+// opens the same set in the photo grid.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { TileLayer, useMap } from 'react-leaflet';
+import L, { type Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
 import SafeMapContainer from './SafeMapContainer';
+import { PhotoMarkers } from './PhotoMarkers';
 import {
   applyLocationGuesses,
   clearLocationGuesses,
   getLocationGuesses,
   getMapClusters,
+  getMapPlants,
   getResults,
 } from '../api/endpoints';
-import type {
-  LocationGuessStats,
-  MapCluster,
-  MapClustersResponse,
-  ResultRow,
-  ResultsResponse,
-} from '../api/types';
-import { useApp, type Filters } from '../state/AppContext';
+import type { LocationGuessStats, MapClustersResponse, ResultRow } from '../api/types';
+import { useApp, useModal, type Filters } from '../state/AppContext';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import { navigate } from '../hooks/useRoute';
 import { thumbUrl } from '../lib/thumb';
+import { selectPlaces, selectionFilters, type Bubble, type PlaceSelection } from '../lib/mapBubbles';
+import { onShowOnMap, readMapView, saveMapView, type SavedView } from '../lib/mapView';
 
 const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const OSM_ATTRIBUTION =
@@ -45,113 +37,38 @@ const OSM_ATTRIBUTION =
 /** World view used until the first payload arrives (or when there is no GPS). */
 const FALLBACK_CENTER: [number, number] = [25, 0];
 const FALLBACK_ZOOM = 2;
+const MAX_FIT_ZOOM = 14;
+const MAX_ZOOM = 19;
 
-/**
- * Marker radius, log-scaled against the largest place in the result. A
- * linear scale would turn every small place into an indistinguishable dot
- * next to a 2,000-photo one.
- */
-const MIN_RADIUS = 6;
-const MAX_RADIUS = 24;
+/** A marker covering more ground than this zooms in instead of opening. */
+const OPEN_WITHIN_M = 1500;
 
-/**
- * Photos fetched for the place-sheet preview. The sheet shows two rows of
- * however many columns fit (or a phone filmstrip); this is enough to fill
- * two rows on a very wide screen, and doubles as the viewer's prev/next set.
- */
-const PLACE_PREVIEW_FETCH = 48;
-/** Preview rows on wide screens, min tile edge (px) and tile gap (px). */
-const PREVIEW_ROWS = 2;
-const PREVIEW_TILE_MIN = 120;
-const PREVIEW_GAP = 6;
-/** Tiles in the phone filmstrip before the "+N" tile. */
-const PHONE_PREVIEW = 20;
+/** Photos previewed in the place panel (also the viewer's prev/next set). */
+const PREVIEW = 60;
 
-/** Viewport + granularity survive tab switches (per browser tab). */
-const MAP_VIEW_KEY = 'botanisense:map-view';
-const MAP_GRAN_KEY = 'botanisense:map-granularity';
+// The open place survives a trip to the grid and back, like the viewport.
+// Its place ids belong to one setting of "estimated positions", so that is
+// kept too.
+let pageSelection: PlaceSelection | null = null;
+let pageGuessed = true;
 
-export type MapGranularity = 'fine' | 'wide' | 'region';
-
-interface SavedView {
-  lat: number;
-  lng: number;
-  zoom: number;
-}
-
-function readSession<T>(key: string): T | null {
-  try {
-    const raw = sessionStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSession(key: string, value: unknown): void {
-  try {
-    sessionStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* private mode / quota — persistence is optional */
-  }
-}
-
-function radiusFor(count: number, maxCount: number): number {
-  if (maxCount <= 1) return MIN_RADIUS;
-  const t = Math.min(1, Math.log1p(count) / Math.log1p(Math.max(2, maxCount)));
-  return MIN_RADIUS + t * (MAX_RADIUS - MIN_RADIUS);
-}
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
-}
-
-/**
- * Compact capture span for the place sheet: "Oct 2021 – Nov 2026", or the
- * full date when every photo is from one day. (The marker tooltip keeps
- * exact dates.)
- */
+/** "Oct 2021 to Nov 2026", or the full date when it was all one day. */
 function fmtRange(start: string | null, end: string | null): string {
   const parse = (iso: string | null) => {
-    if (!iso) return null;
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? null : d;
+    const d = iso ? new Date(iso) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : null;
   };
-  const a = parse(start);
-  const b = parse(end);
-  const day = (d: Date) =>
-    d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-  const month = (d: Date) => d.toLocaleDateString(undefined, { year: 'numeric', month: 'short' });
-  if (!a || !b) return a ? day(a) : b ? day(b) : '';
+  const a = parse(start) ?? parse(end);
+  const b = parse(end) ?? a;
+  if (!a || !b) return '';
+  const day = (d: Date) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  const month = (d: Date) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'short' });
   if (day(a) === day(b)) return day(a);
-  if (month(a) === month(b)) return month(a);
-  return `${month(a)} – ${month(b)}`;
+  return month(a) === month(b) ? month(a) : `${month(a)} to ${month(b)}`;
 }
 
-/** 37.386°N 122.084°W — the closest thing to a place name we have. */
 function fmtCoords(lat: number, lng: number): string {
-  const ns = lat >= 0 ? 'N' : 'S';
-  const ew = lng >= 0 ? 'E' : 'W';
-  return `${Math.abs(lat).toFixed(3)}°${ns} ${Math.abs(lng).toFixed(3)}°${ew}`;
-}
-
-/** Tracks a min-width media query (the `sm` breakpoint by default). */
-function useMinWidth(px = 640): boolean {
-  const query = `(min-width: ${px}px)`;
-  const [matches, setMatches] = useState(() =>
-    typeof window === 'undefined' || !window.matchMedia ? true : window.matchMedia(query).matches,
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia(query);
-    const on = () => setMatches(mq.matches);
-    on();
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, [query]);
-  return matches;
+  return `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lng).toFixed(3)}°${lng >= 0 ? 'E' : 'W'}`;
 }
 
 const HOME_KM = 10;
@@ -188,59 +105,26 @@ export function homePoints(
 }
 
 /**
- * Frame the markers on the **first** data load, then leave the viewport
- * alone. The first frame is the home area (`homePoints`), not every place.
- *
- * The old version re-fit whenever `points` changed, which meant switching
- * the cluster radius (150 m → 1 km → 10 km) threw the user back to the world
- * view. Fitting is now a one-shot event; the "Fit" button in the panel is
- * the explicit way to re-frame. A saved viewport from a previous mount is
- * restored instead of fitting, so tab switches keep your place too.
- *
- * Also keeps Leaflet's cached container size honest: the map can mount
- * mid-layout (modal open animation, mobile header wrap), so the first
- * measurement may be too narrow. A ResizeObserver invalidates the size and
- * retries the one-shot fit until it has data and a real box.
+ * Frame the markers on the first data load only (the home area, not every
+ * place), or restore the saved viewport. Later data changes keep the view;
+ * "Fit all" is the explicit way to re-frame. Also keeps Leaflet's cached
+ * container size honest: the map can mount mid-layout (modal animation).
  */
-function FitToPlaces({
-  points,
-  weights,
-  singlePointZoom,
-  initialView,
-}: {
-  points: Array<[number, number]>;
-  /** Photos per point: the first view opens on the busiest area. */
-  weights: number[];
-  singlePointZoom: number;
-  initialView: SavedView | null;
-}) {
+function FitToPlaces({ points, weights, initialView }: { points: Array<[number, number]>; weights: number[]; initialView: SavedView | null }) {
   const map = useMap();
-  const pointsRef = useRef(points);
-  pointsRef.current = points;
-  const weightsRef = useRef(weights);
-  weightsRef.current = weights;
-  const fittedRef = useRef(false);
-  const key = points.map((p) => p.join(',')).join(';');
+  const latest = useRef({ points, weights });
+  latest.current = { points, weights };
+  const fitted = useRef(false);
 
   const fitOnce = () => {
-    if (fittedRef.current) return;
-    if (pointsRef.current.length === 0) return;
-    fittedRef.current = true;
-    const pts = homePoints(pointsRef.current, weightsRef.current);
+    const { points: all, weights: w } = latest.current;
+    if (fitted.current || all.length === 0) return;
+    fitted.current = true;
     if (initialView) {
-      map.setView([initialView.lat, initialView.lng], initialView.zoom, {
-        animate: false,
-      });
+      map.setView([initialView.lat, initialView.lng], initialView.zoom, { animate: false });
       return;
     }
-    const only = pts[0];
-    if (pts.length === 1 && only) {
-      map.setView(only, singlePointZoom, { animate: false });
-      return;
-    }
-    // maxZoom keeps a compact library (all shots in one park) from zooming
-    // to street level and losing the surrounding context.
-    map.fitBounds(pts, { padding: [32, 32], maxZoom: 14, animate: false });
+    map.fitBounds(homePoints(all, w), { padding: [48, 48], maxZoom: MAX_FIT_ZOOM, animate: false });
   };
 
   useEffect(() => {
@@ -253,61 +137,49 @@ function FitToPlaces({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
 
-  useEffect(() => {
-    fitOnce();
-    // Only the first non-empty data load fits; later point-set changes
-    // (granularity, scope) deliberately keep the current viewport.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, map]);
-
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(fitOnce, [points, map]);
   return null;
 }
 
-/** Persist the current viewport so remounting the tab restores it. */
-function PersistView() {
+/** Page variant: remember the viewport, and follow "Show on map". */
+function PageView() {
   const map = useMap();
   useEffect(() => {
     const save = () => {
-      const center = map.getCenter();
-      writeSession(MAP_VIEW_KEY, {
-        lat: center.lat,
-        lng: center.lng,
-        zoom: map.getZoom(),
-      });
+      const c = map.getCenter();
+      saveMapView({ lat: c.lat, lng: c.lng, zoom: map.getZoom() });
     };
-    map.on('moveend', save);
-    map.on('zoomend', save);
+    map.on('moveend zoomend', save);
+    const off = onShowOnMap(v => map.setView([v.lat, v.lng], v.zoom));
     return () => {
-      map.off('moveend', save);
-      map.off('zoomend', save);
+      map.off('moveend zoomend', save);
+      off();
     };
   }, [map]);
   return null;
 }
 
-/**
- * Bring a selected place into view above the photo sheet. The sheet covers
- * roughly the bottom half, so centering the marker would hide it; project
- * the point, push the map centre below it, and unproject.
- */
-function FocusPlace({ place }: { place: MapCluster | null }) {
+/** Slide a newly opened place out from under the panel. */
+function KeepInView({ place, panel }: { place: PlaceSelection | null; panel: React.RefObject<HTMLElement> }) {
   const map = useMap();
-  const id = place?.id ?? '';
+  const id = place?.ids.join(',') ?? '';
   useEffect(() => {
-    if (!place) return;
-    const zoom = Math.max(map.getZoom(), 13);
-    const target = map
-      .project([place.latitude, place.longitude], zoom)
-      .add([0, 140]);
-    map.setView(map.unproject(target, zoom), zoom, { animate: true });
-    // Re-run only when a different place is selected; panning the map is
-    // the user's business in between.
+    if (!place || !panel.current) return;
+    const box = map.getContainer().getBoundingClientRect();
+    const p = panel.current.getBoundingClientRect();
+    const at = map.latLngToContainerPoint([place.latitude, place.longitude]);
+    const side = p.height > box.height * 0.8 && p.width < box.width * 0.6;
+    const free = side ? { x: (p.left - box.left) / 2, y: at.y } : { x: at.x, y: (p.top - box.top) / 2 };
+    const hidden = side ? at.x > p.left - box.left - 50 : at.y > p.top - box.top - 50;
+    if (hidden) map.panBy([at.x - free.x, at.y - free.y]);
+    // Only when another place opens; panning afterwards is the user's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, map]);
   return null;
 }
 
-/** Browse facets a scoped map (the cluster modal) may apply. */
+/** Browse facets a scoped map (the grid's map dialog) may apply. */
 export type MapScope = Pick<
   Filters,
   | 'cluster_id'
@@ -321,761 +193,409 @@ export type MapScope = Pick<
 >;
 
 export interface LocationMapViewProps {
-  /**
-   * Facets to scope the map to. Omit on the independent Map tab — that view
-   * must not inherit whatever cluster/species the Browse tab happens to be
-   * filtered to.
-   */
+  /** Facets to scope the map to. Omit on the Map tab: it must not inherit
+   *  whatever the Browse tab happens to be filtered to. */
   scope?: MapScope;
-  /** 'page' fills the viewport; 'modal' fits inside the Grid's map dialog. */
+  /** 'page' fills the viewport; 'modal' fits inside the grid's map dialog. */
   variant?: 'page' | 'modal';
-  /** Read-only description of the scope, shown in the panel. */
-  scopeLabel?: string;
-  /**
-   * "See all N photos" handler. The scoped modal uses this to close itself and
-   * land on the place's photos; the page variant defaults to URL filters +
-   * navigation.
-   */
-  onOpenInGrid?: (
-    place: MapCluster,
-    granularity: MapGranularity,
-    minPhotos: number,
-  ) => void;
+  /** "See all" handler for the scoped dialog, which keeps its scope. */
+  onOpenInGrid?: (patch: Partial<Filters>) => void;
 }
 
-export function LocationMapView({
-  scope,
-  variant = 'page',
-  scopeLabel,
-  onOpenInGrid,
-}: LocationMapViewProps = {}) {
-  const { dispatch } = useApp();
-  const setFilters = useUrlFilters();
+const ghost =
+  'flex h-9 items-center gap-1.5 rounded-full bg-bg-1/95 text-[13px] text-fg-0 shadow-[0_2px_10px_rgba(0,0,0,0.25)] backdrop-blur hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
-  const [granularity, setGranularity] = useState<MapGranularity>(() =>
-    variant === 'page' ? (readSession<MapGranularity>(MAP_GRAN_KEY) ?? 'fine') : 'fine',
-  );
-  const [showSingles, setShowSingles] = useState(false);
-  useEffect(() => {
-    if (variant === 'page') writeSession(MAP_GRAN_KEY, granularity);
-  }, [granularity, variant]);
-  const initialView = useMemo(
-    () => (variant === 'page' ? readSession<SavedView>(MAP_VIEW_KEY) : null),
-    [variant],
-  );
+export function LocationMapView({ scope, variant = 'page', onOpenInGrid }: LocationMapViewProps = {}) {
+  const setFilters = useUrlFilters();
+  const modal = useModal();
+  const page = variant === 'page';
+  const [initialView] = useState<SavedView | null>(() => (page ? readMapView() : null));
   const mapRef = useRef<LeafletMap | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const [data, setData] = useState<MapClustersResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Locally inferred coordinates (location_guesses). `includeGuessed` is a
-  // view toggle, not a data change; the guesses themselves are recomputed
-  // explicitly via the action row.
-  const [includeGuessed, setIncludeGuessed] = useState(true);
-  const [guessStats, setGuessStats] = useState<LocationGuessStats | null>(null);
-  const [guessBusy, setGuessBusy] = useState(false);
-  const [guessError, setGuessError] = useState<string | null>(null);
-  const [guessVersion, setGuessVersion] = useState(0);
+  // Inferred coordinates (location_guesses): shown by default.
+  const [includeGuessed, setIncludeGuessed] = useState(page ? pageGuessed : true);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [selected, setSelectedState] = useState<PlaceSelection | null>(page ? pageSelection : null);
+  const setSelected = (s: PlaceSelection | null) => {
+    setSelectedState(s);
+    if (page) pageSelection = s;
+  };
+  const guessed = includeGuessed ? 'include' : 'exclude';
 
-  // The place whose photos are open in the bottom sheet. Keeping this
-  // separate from the URL filters is the whole point: browsing a place no
-  // longer unmounts the map.
-  const [selected, setSelected] = useState<MapCluster | null>(null);
-  const [placeRows, setPlaceRows] = useState<ResultRow[]>([]);
-  const [placeTotal, setPlaceTotal] = useState(0);
-  const [placeLoading, setPlaceLoading] = useState(false);
-  const [placeError, setPlaceError] = useState<string | null>(null);
-  // Preview sizing: wide screens show PREVIEW_ROWS rows of as many columns
-  // as fit the sheet; phones show a one-row filmstrip.
-  const wide = useMinWidth(640);
-  const [stripEl, setStripEl] = useState<HTMLDivElement | null>(null);
-  const [previewCols, setPreviewCols] = useState(8);
-  useEffect(() => {
-    if (!stripEl) return;
-    const observer = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 0;
-      if (w > 0) {
-        setPreviewCols(Math.max(3, Math.floor((w + PREVIEW_GAP) / (PREVIEW_TILE_MIN + PREVIEW_GAP))));
-      }
-    });
-    observer.observe(stripEl);
-    return () => observer.disconnect();
-  }, [stripEl]);
-  // The controls panel is huge on a phone; start collapsed there and let the
-  // compact summary pill expand it. Desktop starts open.
-  const [panelOpen, setPanelOpen] = useState(() =>
-    typeof window === 'undefined' ? true : window.innerWidth >= 640,
+  const facets = useMemo(
+    () => ({
+      cluster_id: scope?.cluster_id,
+      cluster_group: scope?.supergroup,
+      species: scope?.species,
+      genus: scope?.genus,
+      family: scope?.family,
+      has_person: scope?.has_person,
+      plantae: scope?.plantae,
+      include_non_plants: scope?.include_non_plants,
+    }),
+    [scope?.cluster_id, scope?.supergroup, scope?.species, scope?.genus, scope?.family, scope?.has_person, scope?.plantae, scope?.include_non_plants],
   );
-
-  // Only the facets the map endpoint understands. On the Map tab `scope` is
-  // undefined, so none of the Browse tab's cluster/taxon filters leak in.
-  const {
-    cluster_id,
-    supergroup,
-    species,
-    genus,
-    family,
-    has_person,
-    plantae,
-    include_non_plants,
-  } = scope ?? {};
-
-  // Same filter surface the map used, so the sheet's membership is the
-  // place that was clicked. `place_id` resolves server-side against the
-  // same partition (granularity + min_photos must travel with it).
-  const placeQuery = (page: number) => ({
-    page,
-    page_size: PLACE_PREVIEW_FETCH,
-    cluster_id,
-    cluster_group: supergroup,
-    species,
-    genus,
-    family,
-    has_person,
-    plantae,
-    include_non_plants,
-    place_id: selected?.id,
-    place_granularity: granularity,
-    place_min_photos: showSingles ? 1 : 2,
-    sort: 'time' as const,
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    getLocationGuesses()
-      .then((r) => { if (!cancelled) setGuessStats(r); })
-      .catch(() => { /* the toggle simply shows no count */ });
-    return () => { cancelled = true; };
-  }, [guessVersion]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    getMapClusters({
-      granularity,
-      min_photos: showSingles ? 1 : 2,
-      guessed: includeGuessed ? 'include' : 'exclude',
-      cluster_id,
-      cluster_group: supergroup,
-      species,
-      genus,
-      family,
-      has_person,
-      plantae,
-      include_non_plants,
-    })
-      .then((r) => {
+    getMapClusters({ granularity: 'fine', min_photos: 1, guessed, ...facets })
+      .then(r => {
         if (cancelled) return;
         setData(r);
         setError(null);
       })
       .catch((e: unknown) => {
-        if (cancelled) return;
-        setError(e instanceof Error ? e.message : 'Could not load map places');
+        if (!cancelled) setError(e instanceof Error ? e.message : 'the server did not answer');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    granularity,
-    showSingles,
-    cluster_id,
-    supergroup,
-    species,
-    genus,
-    family,
-    has_person,
-    plantae,
-    include_non_plants,
-    includeGuessed,
-    guessVersion,
-  ]);
+    return () => { cancelled = true; };
+  }, [guessed, facets, dataVersion]);
 
-  // A different filter/partition invalidates the selected place (its id is
-  // an index into that partition). Close the sheet rather than showing a
-  // stale list.
-  useEffect(() => {
-    setSelected(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    granularity,
-    showSingles,
-    includeGuessed,
-    cluster_id,
-    supergroup,
-    species,
-    genus,
-    family,
-    has_person,
-    plantae,
-    include_non_plants,
-  ]);
+  const places = useMemo(() => data?.clusters ?? [], [data]);
+  const points = useMemo(() => places.map(p => [p.latitude, p.longitude] as [number, number]), [places]);
+  const weights = useMemo(() => places.map(p => p.count), [places]);
+  const selectedIds = useMemo(() => new Set(selected?.ids), [selected]);
 
-  // Sheet contents follow the selected place (and the same filters that
-  // produced the marker). One page only — the full set lives in the grid.
-  useEffect(() => {
-    if (!selected) {
-      setPlaceRows([]);
-      setPlaceTotal(0);
-      setPlaceError(null);
-      return;
-    }
-    let cancelled = false;
-    setPlaceLoading(true);
-    setPlaceError(null);
-    setPlaceRows([]);
-    setPlaceTotal(0);
-    getResults(placeQuery(0))
-      .then((r: ResultsResponse) => {
-        if (cancelled) return;
-        setPlaceRows(r.results);
-        setPlaceTotal(r.pagination.total);
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        setPlaceError(e instanceof Error ? e.message : 'Could not load this place');
-      })
-      .finally(() => {
-        if (!cancelled) setPlaceLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    selected?.id,
-    granularity,
-    showSingles,
-    cluster_id,
-    supergroup,
-    species,
-    genus,
-    family,
-    has_person,
-    plantae,
-    include_non_plants,
-  ]);
-
-  const places = data?.clusters ?? [];
-  const points = useMemo(
-    () => places.map((p) => [p.latitude, p.longitude] as [number, number]),
-    [places],
-  );
-  const weights = useMemo(() => places.map((p) => p.count), [places]);
-  const maxCount = useMemo(
-    () => places.reduce((max, p) => Math.max(max, p.count), 0),
-    [places],
-  );
-
-  /** Explicit re-frame, compensating for the one-shot auto-fit. */
-  const fitPlaces = () => {
+  const pick = (b: Bubble) => {
+    const s = selectPlaces(b.places);
     const map = mapRef.current;
-    if (!map || points.length === 0) return;
-    const only = points[0];
-    if (points.length === 1 && only) {
-      map.setView(only, 13, { animate: true });
-      return;
+    if (map && s.radius_m > OPEN_WITHIN_M && map.getZoom() < 15) {
+      const bounds = L.latLngBounds(b.places.map(p => [p.latitude, p.longitude] as [number, number]));
+      // Zooming in that barely changes the picture is a wasted tap: open it.
+      if (Math.min(15, map.getBoundsZoom(bounds, false, L.point(60, 60))) >= map.getZoom() + 2) {
+        setSelected(null);
+        map.flyToBounds(bounds, { padding: [30, 30], maxZoom: 15, duration: 0.6 });
+        return;
+      }
     }
-    map.fitBounds(points, { padding: [32, 32], maxZoom: 14, animate: true });
+    setSelected(s);
   };
 
-  /** The sheet's primary action: this place in the full grid (filters + navigate). */
+  // Escape closes the place panel (the photo viewer on top handles its own).
+  useEffect(() => {
+    if (!selected || !page || modal.open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setSelected(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, page, modal.open]);
+
+  const fitAll = () => {
+    if (points.length === 0) return;
+    setSelected(null);
+    mapRef.current?.flyToBounds(points, { padding: [60, 60], maxZoom: MAX_FIT_ZOOM, duration: 0.8 });
+  };
+
   const openInGrid = () => {
     if (!selected) return;
+    const patch = selectionFilters(selected, guessed);
     if (onOpenInGrid) {
-      onOpenInGrid(selected, granularity, showSingles ? 1 : 2);
+      onOpenInGrid(patch);
       return;
     }
+    // From the Map tab this is a fresh browse: drop any leftover facets.
     setFilters({
-      // The Map tab is independent: opening a place is a fresh browse
-      // scope, so drop whatever cluster/taxon filter was left in the URL.
-      // The scoped modal keeps its scope by using `onOpenInGrid` instead.
-      cluster_id: undefined,
-      supergroup: undefined,
-      species: undefined,
-      genus: undefined,
-      family: undefined,
-      has_person: undefined,
-      plantae: undefined,
-      include_non_plants: false,
-      near_lat: selected.latitude,
-      near_lng: selected.longitude,
-      // The radius drives the human-readable title; the exact membership
-      // comes from place_id, so a neighbouring place inside this disk
-      // cannot leak into the grid.
-      near_radius: Math.ceil(selected.radius_m * 1.05),
-      place_id: selected.id,
-      place_granularity: granularity,
-      place_min_photos: showSingles ? 1 : 2,
-      page: 0,
+      cluster_id: undefined, supergroup: undefined, species: undefined, genus: undefined, family: undefined,
+      has_person: undefined, plantae: undefined, include_non_plants: false,
+      ...patch,
     });
     navigate('browse-content');
   };
 
-  const runGuesses = async () => {
-    setGuessBusy(true);
-    setGuessError(null);
-    try {
-      const result = await applyLocationGuesses();
-      setGuessStats(result);
-      setIncludeGuessed(true);
-      // Refetch both the stats and the map (the guess set changed).
-      setGuessVersion((v) => v + 1);
-    } catch (e: unknown) {
-      setGuessError(e instanceof Error ? e.message : 'Could not infer locations');
-    } finally {
-      setGuessBusy(false);
-    }
+  const regroup = () => {
+    // Place ids are positions in the server's list; new data, new ids.
+    setSelected(null);
+    setDataVersion(v => v + 1);
   };
-
-  const clearGuesses = async () => {
-    if (!window.confirm('Remove all inferred locations? Real EXIF locations are not affected.')) {
-      return;
-    }
-    setGuessBusy(true);
-    setGuessError(null);
-    try {
-      await clearLocationGuesses();
-      setGuessVersion((v) => v + 1);
-    } catch (e: unknown) {
-      setGuessError(e instanceof Error ? e.message : 'Could not clear inferred locations');
-    } finally {
-      setGuessBusy(false);
-    }
-  };
-
-  const initialCenter: [number, number] = initialView
-    ? [initialView.lat, initialView.lng]
-    : points[0] ?? FALLBACK_CENTER;
-  const initialZoom = initialView
-    ? initialView.zoom
-    : points.length
-      ? 12
-      : FALLBACK_ZOOM;
 
   return (
-    <section className={variant === 'modal' ? '' : 'px-3 sm:px-4 py-3'} aria-label="Photo map">
-      <div className="relative rounded-xl overflow-hidden border border-line2 bg-bg-1">
-        <div
-          className="relative"
-          style={
-            variant === 'modal'
-              ? { height: 'min(62vh, 640px)', minHeight: 360 }
-              : { height: 'calc(100vh - 148px)', minHeight: 420 }
-          }
-        >
-          <SafeMapContainer
-            ref={mapRef}
-            center={initialCenter}
-            zoom={initialZoom}
-            scrollWheelZoom
-            className="h-full w-full"
-            attributionControl
-          >
-            <TileLayer attribution={OSM_ATTRIBUTION} url={OSM_TILE_URL} />
-            <FitToPlaces points={points} weights={weights} singlePointZoom={13} initialView={initialView} />
-            {variant === 'page' && <PersistView />}
-            <FocusPlace place={selected} />
-            {places.map((place) => {
-              const isSelected = selected?.id === place.id;
-              return (
-              <CircleMarker
-                key={place.id}
-                center={[place.latitude, place.longitude]}
-                radius={radiusFor(place.count, maxCount) + (isSelected ? 3 : 0)}
-                pathOptions={{
-                  color: '#2f7d4f',
-                  weight: isSelected ? 4 : 2,
-                  fillColor: '#3fae6f',
-                  fillOpacity: isSelected ? 0.85 : 0.55,
-                }}
-                eventHandlers={{ click: () => setSelected(place) }}
-              >
-                <Tooltip direction="top">
-                  <div className="font-sans text-[12px] leading-snug">
-                    <div className="font-semibold">
-                      {place.count.toLocaleString()} photo{place.count === 1 ? '' : 's'}
-                    </div>
-                    {(place.start || place.end) && (
-                      <div className="text-fg-1">
-                        {fmtDate(place.start)}
-                        {place.end && place.end !== place.start ? ` – ${fmtDate(place.end)}` : ''}
-                      </div>
-                    )}
-                    {place.visits > 1 && <div className="text-fg-1">{place.visits} visits</div>}
-                    <div className="text-fg-2">
-                      {isSelected ? 'Selected' : 'Click to see photos'}
-                    </div>
-                  </div>
-                </Tooltip>
-              </CircleMarker>
-              );
-            })}
-          </SafeMapContainer>
+    <section
+      aria-label="Photo map"
+      className={`relative isolate overflow-hidden bg-bg-2 ${page ? '' : 'rounded-xl'}`}
+      style={page ? { height: 'calc(100dvh - var(--header-h, 56px) - var(--nav-h))', minHeight: 420 } : { height: 'min(74vh, 780px)', minHeight: 360 }}
+    >
+      <SafeMapContainer
+        ref={mapRef}
+        center={initialView ? [initialView.lat, initialView.lng] : FALLBACK_CENTER}
+        zoom={initialView?.zoom ?? FALLBACK_ZOOM}
+        minZoom={2}
+        maxZoom={MAX_ZOOM}
+        worldCopyJump
+        scrollWheelZoom
+        className="h-full w-full"
+        attributionControl
+      >
+        <TileLayer attribution={OSM_ATTRIBUTION} url={OSM_TILE_URL} maxZoom={MAX_ZOOM} />
+        <FitToPlaces points={points} weights={weights} initialView={initialView} />
+        {page && <PageView />}
+        <PhotoMarkers places={places} selectedIds={selectedIds} onPick={pick} />
+        <KeepInView place={selected} panel={panelRef} />
+      </SafeMapContainer>
 
-          {/* Controls + counts. Collapsed to a compact pill on phones —
-              the full panel would cover most of the map. Desktop starts
-              open and can be collapsed too. */}
-          {!panelOpen && (
-            <button
-              type="button"
-              className="absolute top-3 right-3 z-[550] flex items-center gap-1.5 rounded-lg border border-line2 bg-bg/95 backdrop-blur px-2.5 py-1.5 text-[11px] shadow-lg"
-              onClick={() => setPanelOpen(true)}
-              aria-label="Show map controls"
-            >
-              <span className="font-semibold text-fg">Places</span>
-              {data && (
-                <span className="text-fg-1">
-                  {data.cluster_count.toLocaleString()} · {data.photo_count.toLocaleString()}
-                </span>
-              )}
-              <span aria-hidden="true" className="text-fg-2">▾</span>
-            </button>
-          )}
-          {panelOpen && (
-          <div className="absolute z-[500] left-3 right-3 top-20 sm:left-auto sm:top-3 sm:right-3 sm:max-w-sm rounded-lg border border-line2 bg-bg/95 backdrop-blur px-3 py-2.5 shadow-lg">
-            <div className="flex items-baseline gap-2">
-              <h2 className="text-fg text-sm font-semibold">Places</h2>
-              {loading && <span className="text-fg-2 text-[11px]">loading…</span>}
-              <button
-                type="button"
-                className="ml-auto text-fg-2 hover:text-fg text-base leading-none px-1"
-                onClick={() => setPanelOpen(false)}
-                aria-label="Collapse map controls"
-                title="Collapse"
-              >
-                −
-              </button>
-            </div>
-            {error ? (
-              <p className="text-score-red text-xs mt-1">{error}</p>
-            ) : (
-              <p className="text-fg-1 text-xs mt-1">
-                {data ? (
-                  <>
-                    <strong className="text-fg-0">{data.cluster_count.toLocaleString()}</strong>{' '}
-                    place{data.cluster_count === 1 ? '' : 's'} ·{' '}
-                    <strong className="text-fg-0">{data.photo_count.toLocaleString()}</strong>{' '}
-                    photo{data.photo_count === 1 ? '' : 's'}
-                    {data.guessed_photos > 0 && includeGuessed && (
-                      <span className="text-fg-2">
-                        {' '}· {data.guessed_photos.toLocaleString()} positions inferred
-                      </span>
-                    )}
-                    {data.unlocated > 0 && (
-                      <span className="text-fg-2">
-                        {' '}· {data.unlocated.toLocaleString()} without GPS
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  'Grouping geotagged photos…'
-                )}
-              </p>
-            )}
-
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <div className="inline-flex p-[2px] bg-bg-2 border border-line2 rounded-md" role="group" aria-label="Place size">
-                {([
-                  ['fine', '150 m', 'Venue radius (~150 m)'],
-                  ['wide', '1 km', 'Area radius (~1 km)'],
-                  ['region', '10 km', 'Region radius (~10 km)'],
-                ] as const).map(([value, label, title]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={granularity === value}
-                    title={title}
-                    className={`px-2 py-1 rounded text-[11px] border border-transparent cursor-pointer ${
-                      granularity === value
-                        ? 'bg-accent text-bg'
-                        : 'text-fg-1 hover:text-fg hover:border-[#444]'
-                    }`}
-                    onClick={() => setGranularity(value)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                className="px-2 py-1 rounded text-[11px] border border-line2 text-fg-1 hover:text-fg hover:border-accent"
-                onClick={fitPlaces}
-                title="Fit the map to every place"
-              >
-                Fit
-              </button>
-
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-fg-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="accent-[rgb(var(--c-accent))]"
-                  checked={showSingles}
-                  onChange={(e) => setShowSingles(e.target.checked)}
-                />
-                Single-photo places
-                {data && data.singleton_places > 0 && (
-                  <span className="text-fg-2">({data.singleton_places.toLocaleString()})</span>
-                )}
-              </label>
-            </div>
-
-            <div className="mt-2 pt-2 border-t border-line flex flex-wrap items-center gap-2 text-[11px]">
-              <label className="inline-flex items-center gap-1.5 text-fg-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="accent-[rgb(var(--c-accent))]"
-                  checked={includeGuessed}
-                  onChange={(e) => setIncludeGuessed(e.target.checked)}
-                />
-                Inferred locations
-                {guessStats && guessStats.total > 0 && (
-                  <span className="text-fg-2">({guessStats.total.toLocaleString()})</span>
-                )}
-              </label>
-              <div className="ml-auto flex items-center gap-2">
-                {guessError ? (
-                  <span className="text-score-red">{guessError}</span>
-                ) : guessBusy ? (
-                  <span className="text-fg-2">working…</span>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="text-accent hover:text-accent-hover underline disabled:opacity-50"
-                      onClick={runGuesses}
-                      disabled={guessBusy}
-                      title="Interpolate coordinates for photos without GPS from GPS-tagged photos within ±15 minutes and 1 km. Local only — Immich is not modified."
-                    >
-                      {guessStats && guessStats.total > 0 ? 'Recompute' : 'Infer from nearby GPS'}
-                    </button>
-                    {guessStats && guessStats.total > 0 && (
-                      <button
-                        type="button"
-                        className="text-fg-2 hover:text-fg underline"
-                        onClick={clearGuesses}
-                        disabled={guessBusy}
-                        title="Delete every inferred coordinate. Real EXIF locations are untouched."
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-
-            {scopeLabel && (
-              <div className="mt-2 pt-2 border-t border-line text-[11px] text-fg-1">
-                Showing: <span className="text-fg-0">{scopeLabel}</span>
-              </div>
-            )}
-          </div>
-          )}
-
-          {!loading && !error && places.length === 0 && (
-            <div className="absolute inset-0 z-[400] flex items-center justify-center pointer-events-none">
-              <div className="rounded-lg border border-line2 bg-bg/95 backdrop-blur px-4 py-3 text-center max-w-sm">
-                <p className="text-fg text-sm font-semibold">No geotagged photos</p>
-                <p className="text-fg-1 text-xs mt-1">
-                  The map needs EXIF GPS on the photos. Run “Backfill EXIF” on the
-                  Run page to pull coordinates from Immich.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Place sheet — a bounded preview of the place's photos over the
-              map, with ONE way out to the full grid ("See all N photos"
-              in the header; the last tile repeats it as "+N"). */}
-          {selected && (() => {
-            const total = placeTotal || selected.count;
-            const slots = Math.min(
-              PLACE_PREVIEW_FETCH,
-              wide ? previewCols * PREVIEW_ROWS : PHONE_PREVIEW,
-            );
-            const overflow = total > slots;
-            const shown = placeRows.slice(0, overflow ? slots - 1 : slots);
-            const moreCount = total - shown.length;
-            const moreRow = overflow ? placeRows[shown.length] : undefined;
-            const range = fmtRange(selected.start, selected.end);
-            const meta: ReactNode[] = [];
-            if (range) meta.push(range);
-            if (selected.visits > 1) meta.push(`${selected.visits} visits`);
-            if (selected.guessed_count > 0) {
-              meta.push(
-                <span
-                  className="inline-flex items-center gap-1"
-                  title="Positions inferred from nearby GPS photos (amber dot on the tile)"
-                >
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#f59e0b]" />
-                  {selected.guessed_count.toLocaleString()} inferred
-                </span>,
-              );
-            }
-            const tileBase =
-              'group relative overflow-hidden rounded-lg bg-bg-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ' +
-              (wide ? 'aspect-square' : 'h-[104px] w-[104px] shrink-0 snap-start');
-            const totalLabel = total.toLocaleString();
-            return (
-            <div
-              className="absolute inset-x-2 bottom-7 z-[600] flex max-h-[calc(100%-4.5rem)] flex-col overflow-hidden rounded-2xl border border-line2 bg-bg/95 shadow-2xl backdrop-blur sm:inset-x-3"
-              role="dialog"
-              aria-label={`Photos at this place (${totalLabel})`}
-            >
-              <div className="shrink-0 px-3 pt-3 pb-2.5 sm:px-4">
-                <div className="flex items-start gap-2 sm:gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-fg-2">
-                      Place
-                      <span className="font-normal normal-case tracking-normal">
-                        {' · '}
-                        {fmtCoords(selected.latitude, selected.longitude)}
-                      </span>
-                    </div>
-                    <h3 className="m-0 mt-0.5 text-[15px] font-semibold leading-tight text-fg">
-                      {totalLabel} photo{total === 1 ? '' : 's'}
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    className="mt-0.5 flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent-dark px-3.5 text-[12.5px] font-medium text-white hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    onClick={openInGrid}
-                    title="Open every photo of this place in the photo grid"
-                  >
-                    See all
-                    <span className="sm:hidden">{totalLabel}</span>
-                    <span className="hidden sm:inline">
-                      {totalLabel} photo{total === 1 ? '' : 's'}
-                    </span>
-                    <span aria-hidden="true">→</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Close place"
-                    title="Close"
-                    className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-1 hover:bg-bg-2 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    onClick={() => setSelected(null)}
-                  >
-                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-                    </svg>
-                  </button>
-                </div>
-                {meta.length > 0 && (
-                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12px] text-fg-1">
-                    {meta.map((m, k) => (
-                      <span key={k} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        {k > 0 && <span aria-hidden="true" className="text-fg-2">·</span>}
-                        {m}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {placeError ? (
-                <p className="px-4 pb-4 text-xs text-score-red">{placeError}</p>
-              ) : placeRows.length === 0 && !placeLoading ? (
-                <p className="px-4 pb-4 text-xs text-fg-2">No photos match this place.</p>
-              ) : (
-                /* Wide: PREVIEW_ROWS rows of as many square tiles as fit.
-                   Phone: one swipeable row. Same nodes either way. */
-                <div
-                  ref={setStripEl}
-                  className={
-                    wide
-                      ? 'grid min-h-0 overflow-y-auto px-4 pb-4'
-                      : 'flex snap-x gap-1.5 overflow-x-auto px-3 pb-3'
-                  }
-                  style={
-                    wide
-                      ? {
-                          gridTemplateColumns: `repeat(${previewCols}, minmax(0, 1fr))`,
-                          gap: PREVIEW_GAP,
-                        }
-                      : undefined
-                  }
-                >
-                  {placeLoading && placeRows.length === 0
-                    ? Array.from({ length: slots }, (_, k) => (
-                        <div key={k} aria-hidden="true" className={`${tileBase} animate-pulse`} />
-                      ))
-                    : shown.map((row) => (
-                        <button
-                          key={row.asset_id}
-                          type="button"
-                          title={
-                            row.location_guessed
-                              ? `${row.original_file_name} · location inferred from nearby GPS photos`
-                              : row.original_file_name
-                          }
-                          className={tileBase}
-                          onClick={() =>
-                            dispatch({
-                              type: 'OPEN_MODAL',
-                              assetId: row.asset_id,
-                              siblings: placeRows.map((r) => r.asset_id),
-                            })
-                          }
-                        >
-                          <img
-                            src={thumbUrl(row.asset_id, 'thumbnail')}
-                            alt=""
-                            loading="lazy"
-                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
-                          />
-                          {row.location_guessed ? (
-                            <span
-                              className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#f59e0b] ring-1 ring-black/50"
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                        </button>
-                      ))}
-                  {!(placeLoading && placeRows.length === 0) && overflow && (
-                    <button
-                      type="button"
-                      className={tileBase}
-                      onClick={openInGrid}
-                      aria-label={`See all ${totalLabel} photos in the grid`}
-                      title="Open every photo of this place in the photo grid"
-                    >
-                      {moreRow && (
-                        <img
-                          src={thumbUrl(moreRow.asset_id, 'thumbnail')}
-                          alt=""
-                          loading="lazy"
-                          className="h-full w-full scale-110 object-cover blur-[2px]"
-                        />
-                      )}
-                      <span className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 text-white transition-colors group-hover:bg-black/70">
-                        <span className="text-[17px] font-semibold tabular-nums leading-none">
-                          +{moreCount.toLocaleString()}
-                        </span>
-                        <span className="mt-1 text-[11px] text-white/80">See all →</span>
-                      </span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-            );
-          })()}
-        </div>
+      <div className="absolute top-3 left-14 z-[500] flex items-center gap-2">
+        <button type="button" className={`${ghost} px-3.5`} onClick={fitAll} title="Zoom out to every place with photos" disabled={points.length === 0}>
+          {data && data.photo_count > 0 ? (
+            <>
+              <strong className="font-semibold text-fg">{data.photo_count.toLocaleString()}</strong> photos on the map
+            </>
+          ) : loading ? 'Loading places…' : 'No places yet'}
+        </button>
+        <MapOptions
+          data={data}
+          includeGuessed={includeGuessed}
+          onIncludeGuessed={v => {
+            setSelected(null);
+            setIncludeGuessed(v);
+            if (page) pageGuessed = v;
+          }}
+          onChanged={regroup}
+        />
       </div>
 
-      {variant === 'page' && (
-      <p className="hidden sm:block text-fg-2 text-[11px] mt-2">
-        Photos are grouped by distance only — the same place visited in different
-        months stays one marker. Click a marker to open its photos.
-        {' '}A small amber dot on a photo in the place sheet marks individual photos whose
-        position was inferred from nearby GPS shots; a real EXIF fix always wins.
-      </p>
+      {error && (
+        <p className="absolute bottom-8 left-1/2 z-[500] m-0 -translate-x-1/2 rounded-full bg-bg-1/95 px-4 py-2 text-[13px] text-score-red shadow-lg">
+          Could not load the map: {error}
+        </p>
+      )}
+      {!loading && !error && places.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 z-[400] flex items-center justify-center p-6">
+          <div className="max-w-sm rounded-2xl bg-bg-1/95 px-6 py-5 text-center shadow-2xl backdrop-blur">
+            <h2 className="m-0 font-display text-[22px] text-fg">No photos with a location</h2>
+            <p className="mt-2 mb-0 text-[13.5px] leading-relaxed text-fg-1">
+              The map uses the GPS position stored in your photos. “Read dates and GPS” on the Run page gets it from Immich.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {selected && (
+        <PlacePanel
+          key={selected.ids.join(',')}
+          panelRef={panelRef}
+          place={selected}
+          facets={facets}
+          guessed={guessed}
+          showPlants={page}
+          onSeeAll={openInGrid}
+          onClose={() => setSelected(null)}
+        />
       )}
     </section>
+  );
+}
+
+/** What the map shows and where the positions come from. */
+function MapOptions({ data, includeGuessed, onIncludeGuessed, onChanged }: {
+  data: MapClustersResponse | null;
+  includeGuessed: boolean;
+  onIncludeGuessed: (v: boolean) => void;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [stats, setStats] = useState<LocationGuessStats | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    getLocationGuesses().then(setStats).catch(() => { /* no count shown */ });
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [open]);
+
+  const run = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      setStats(await getLocationGuesses());
+      onChanged();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const has = !!stats && stats.total > 0;
+
+  return (
+    <div ref={box} className="relative">
+      <button type="button" className={`${ghost} w-9 justify-center`} aria-label="Map options" aria-expanded={open} title="Map options" onClick={() => setOpen(o => !o)}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute top-11 right-0 w-[290px] rounded-2xl bg-bg-1 p-4 text-[13px] text-fg-1 shadow-[0_12px_40px_rgba(0,0,0,0.4)] ring-1 ring-line sm:right-auto sm:left-0">
+          <label className="flex cursor-pointer items-start gap-2.5 text-fg">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--c-accent-dark))]" checked={includeGuessed} onChange={e => onIncludeGuessed(e.target.checked)} />
+            <span>
+              Show estimated positions
+              <span className="mt-0.5 block text-[12.5px] leading-relaxed text-fg-1">
+                Photos without GPS, placed by others taken within 15 minutes of them.
+              </span>
+            </span>
+          </label>
+          <div className="mt-3 flex items-center gap-4 pl-[26px]">
+            <button type="button" className="text-accent hover:underline disabled:opacity-50" disabled={busy} onClick={() => run(applyLocationGuesses)}>
+              {busy ? 'Working…' : has ? 'Estimate again' : 'Estimate now'}
+            </button>
+            {has && (
+              <button
+                type="button"
+                className="text-fg-1 hover:text-fg hover:underline disabled:opacity-50"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm(`Remove all ${stats.total.toLocaleString()} estimated positions? GPS positions stay.`)) void run(clearLocationGuesses);
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          {error && <p className="mt-2 mb-0 text-score-red">{error}</p>}
+          {data && (
+            <dl className="mt-4 mb-0 grid grid-cols-[1fr_auto] gap-y-1 border-t border-line pt-3 tabular-nums">
+              <dt>Places</dt><dd className="m-0 text-fg">{data.cluster_count.toLocaleString()}</dd>
+              <dt>Estimated positions</dt><dd className="m-0 text-fg">{data.guessed_photos.toLocaleString()}</dd>
+              <dt>Photos without a location</dt><dd className="m-0 text-fg">{data.unlocated.toLocaleString()}</dd>
+            </dl>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One place (or several merged ones): right side on wide screens, bottom
+ *  sheet on phones. */
+function PlacePanel({ place, facets, guessed, showPlants, panelRef, onSeeAll, onClose }: {
+  place: PlaceSelection;
+  facets: Record<string, string | number | boolean | undefined>;
+  guessed: 'include' | 'exclude';
+  showPlants: boolean;
+  panelRef: React.MutableRefObject<HTMLElement | null>;
+  onSeeAll: () => void;
+  onClose: () => void;
+}) {
+  const { dispatch } = useApp();
+  const setFilters = useUrlFilters();
+  const [rows, setRows] = useState<ResultRow[] | null>(null);
+  const [total, setTotal] = useState(place.count);
+  const [plants, setPlants] = useState<{ cluster_id: number; name: string; count: number }[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  // The panel is keyed by place, so this runs once per place.
+  useEffect(() => {
+    let cancelled = false;
+    const q = { place_id: place.ids.join(','), place_granularity: 'fine' as const, place_min_photos: 1, place_guessed: guessed };
+    getResults({ page: 0, page_size: PREVIEW, sort: 'time', ...facets, ...q })
+      .then(r => {
+        if (cancelled) return;
+        setRows(r.results);
+        setTotal(r.pagination.total);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      });
+    if (showPlants) {
+      getMapPlants(q)
+        .then(r => { if (!cancelled) setPlants(r.plants); })
+        .catch(() => { /* the photos are enough */ });
+    }
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ids = rows?.map(r => r.asset_id) ?? [];
+  const photos = `${total.toLocaleString()} photo${total === 1 ? '' : 's'}`;
+  const facts = [
+    place.visits && place.visits > 1 ? `${place.visits} visits` : '',
+    place.guessed_count > 0 ? `${place.guessed_count.toLocaleString()} estimated` : '',
+    fmtCoords(place.latitude, place.longitude),
+  ].filter(Boolean);
+  const tile = 'group relative h-[118px] w-[118px] shrink-0 snap-start overflow-hidden rounded-md bg-bg-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:aspect-square sm:h-auto sm:w-auto';
+
+  return (
+    <aside
+      ref={panelRef}
+      aria-label={`Photos at this place (${photos})`}
+      className="absolute inset-x-0 bottom-0 z-[600] flex flex-col rounded-t-2xl bg-bg-1/97 pt-4 shadow-[0_0_40px_rgba(0,0,0,0.4)] backdrop-blur sm:inset-y-3 sm:right-3 sm:left-auto sm:w-[400px] sm:rounded-2xl sm:pt-5"
+      style={{ backgroundColor: 'rgb(var(--c-bg-1) / 0.97)' }}
+    >
+      <div className="flex shrink-0 items-start gap-3 px-4 sm:px-5">
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 font-display text-[23px] font-semibold leading-tight text-fg sm:text-[27px]">{fmtRange(place.start, place.end) || photos}</h2>
+          <p className="mt-1.5 mb-0 text-[12.5px] text-fg-1">{facts.join('  ·  ')}</p>
+        </div>
+        <button type="button" aria-label="Close place" title="Close (Esc)" onClick={onClose} className="-mt-1 -mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-1 hover:bg-bg-2 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" /></svg>
+        </button>
+      </div>
+
+      {plants.length > 0 && (
+        <div className="no-scrollbar mt-3 flex shrink-0 gap-1.5 overflow-x-auto px-4 sm:flex-wrap sm:px-5" aria-label="Plants here">
+          {plants.map((p, i) => (
+            <button
+              key={p.cluster_id}
+              type="button"
+              className={`chip shrink-0 ${i > 7 ? 'sm:hidden' : ''}`}
+              title={`${p.count.toLocaleString()} of these photos. Open all photos of ${p.name}.`}
+              onClick={() => {
+                setFilters({ group_by: 'cluster', cluster_id: p.cluster_id, page: 0 });
+                navigate('browse-content');
+              }}
+            >
+              {p.name} <span className="chip-count">{p.count.toLocaleString()}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {error ? (
+        <p className="m-0 px-5 py-4 text-[13px] text-score-red">Could not load these photos: {error}</p>
+      ) : (
+        <div className="no-scrollbar mt-3 min-h-0 snap-x scroll-px-4 overflow-x-auto px-4 sm:flex-1 sm:overflow-x-hidden sm:overflow-y-auto sm:px-5">
+          <div className="flex w-max gap-1 sm:grid sm:w-auto sm:grid-cols-3">
+          {rows
+            ? rows.map(row => (
+                <button
+                  key={row.asset_id}
+                  type="button"
+                  className={tile}
+                  title={row.location_guessed ? 'Position estimated from photos taken around the same time' : undefined}
+                  aria-label={`Open ${row.original_file_name}`}
+                  onClick={() => dispatch({ type: 'OPEN_MODAL', assetId: row.asset_id, siblings: ids })}
+                >
+                  <img src={thumbUrl(row.asset_id, 'thumbnail')} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]" />
+                </button>
+              ))
+            : Array.from({ length: Math.min(12, place.count) }, (_, k) => <div key={k} aria-hidden="true" className={`${tile} shimmer`} />)}
+          </div>
+        </div>
+      )}
+
+      <div className="shrink-0 p-4 sm:px-5">
+        <button
+          type="button"
+          onClick={onSeeAll}
+          className="flex h-11 w-full items-center justify-center rounded-full bg-accent-dark text-[14px] font-medium text-white transition-colors hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {total > 1 ? `See all ${photos}` : 'Open in the photo grid'}
+        </button>
+      </div>
+    </aside>
   );
 }

@@ -135,6 +135,11 @@ export function useWindowedPages<T, M>({
       });
   }, [startPage, pageSize]);
 
+  // Another list starts at its top, wherever the page before it was left.
+  useLayoutEffect(() => {
+    if (enabled) window.scrollTo(0, 0);
+  }, [listKey, enabled]);
+
   useEffect(() => {
     if (enabled) restart();
     // listKey is the restart trigger.

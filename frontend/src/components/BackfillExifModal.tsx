@@ -124,7 +124,7 @@ export function BackfillExifModal({ open, onClose }: Props) {
   })();
 
   return (
-    <Modal open={open} onClose={onClose} title="🕒 Backfill EXIF from Immich">
+    <Modal open={open} onClose={onClose} title="Read dates and GPS from Immich">
       <div className="flex flex-col gap-2 text-[0.85rem]">
         <p className="text-fg-1">
           Pulls EXIF capture time + GPS for every DB asset that doesn't have it yet. ~30s for the
@@ -138,11 +138,11 @@ export function BackfillExifModal({ open, onClose }: Props) {
             </small>
           )}
         </div>
-        <pre className="m-0 p-2 px-3 bg-[#0a0a0a] text-[#bcb] text-[11px]/[1.4] font-mono max-h-80 overflow-auto whitespace-pre-wrap border border-[#2a2a2a] rounded">
+        <pre className="m-0 p-2 px-3 bg-bg-0 text-fg-1 text-[11px]/[1.4] font-mono max-h-80 overflow-auto whitespace-pre-wrap border border-line rounded">
           {logs.length === 0 ? '(waiting for first log lines…)' : logs.join('\n')}
         </pre>
         <div className="flex gap-2 justify-end pt-1">
-          <button type="button" className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]" onClick={onClose}>
+          <button type="button" className="px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2" onClick={onClose}>
             {phase === 'running' ? 'Hide (keeps running)' : 'Close'}
           </button>
         </div>

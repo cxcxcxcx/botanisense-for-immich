@@ -28,26 +28,22 @@ export function Modal({ open, onClose, title, children, wide = false }: Props) {
   return (
     <dialog
       ref={ref}
-      className={`${wide ? 'w-[min(96vw,1200px)] max-w-[min(96vw,1200px)]' : 'max-w-[min(92vw,900px)]'} max-h-[92vh] bg-bg-1 text-fg border border-line2 rounded-lg p-0`}
+      className={`${wide ? 'w-[min(96vw,1200px)] max-w-[min(96vw,1200px)]' : 'max-w-[min(92vw,900px)]'} max-h-[92vh] bg-bg-1 text-fg rounded-2xl border border-line p-0 shadow-2xl`}
       onClose={onClose}
       onClick={e => {
         if (e.target === ref.current) onClose();
       }}
     >
       <article className="m-0">
-        {/* Header padding bumped from `mb-2 pb-2` to `mb-4 py-4 px-6`
-            so it visually matches the body's `px-6 py-4`. Subtle but
-            gives the title bar breathing room next to the dense
-            asset-detail content below. */}
-        <header className="flex items-center justify-between mb-4 border-b border-line py-4 px-6">
-          <h3 className="m-0 flex-1">{title || 'Asset detail'}</h3>
+        <header className={`flex items-center justify-between px-6 ${wide ? 'pt-4 pb-3' : 'mb-2 border-b border-line py-4'}`}>
+          <h3 className="m-0 flex-1 font-display text-[21px] font-semibold">{title || 'Asset detail'}</h3>
           <button
-            className="text-fg-1 hover:text-fg text-lg leading-none px-2"
+            className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full text-[22px] leading-none text-fg-1 outline-none hover:bg-bg-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
             aria-label="Close"
             onClick={onClose}
           >×</button>
         </header>
-        <div className={`overflow-auto max-h-[70vh] ${wide ? 'px-2 py-2' : 'px-6 py-4'}`}>
+        <div className={`overflow-auto ${wide ? 'max-h-[80vh] px-3 pb-3' : 'max-h-[70vh] px-6 py-4'}`}>
           {ready ? children : null}
         </div>
       </article>

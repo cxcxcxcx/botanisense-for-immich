@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SortPicker } from './SortPicker';
-import { getClusterGroups, getResults } from '../api/endpoints';
+import { getResults } from '../api/endpoints';
 import { ApiError } from '../api/client';
-import type { ClusterGroup, ResultRow, ResultsResponse } from '../api/types';
+import type { ResultRow, ResultsResponse } from '../api/types';
 import { useFilters, type SortMode } from '../state/AppContext';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import { navigate } from '../hooks/useRoute';
@@ -12,26 +12,28 @@ import { useWindowedPages } from '../hooks/useWindowedPages';
 import { FilterModal } from './FilterModal';
 import { LocationMapView, type MapScope } from './LocationMapView';
 import { Modal } from './Modal';
-import { GroupMembersStrip, RelatedClusters } from './RelatedClusters';
+import { useViewerPaging } from '../hooks/useViewerPaging';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
 import { useToasts } from './ToastProvider';
 
-// Photo-grid sort options — surfaced as a small native <select> in
-// the back-bar so the user can re-sort without leaving the photo
-// view. Labels are self-explanatory at a glance.
 const SORT_OPTIONS: { value: SortMode; label: string }[] = [
-  // 'time' (capture date DESC) is the default — keep it first so the
-  // pill mirrors DEFAULT_FILTERS.sort. Photo capture time is what most
-  // visitors care about on a personal-library browse; the "default"
-  // label here previously read "Default order" but that was misleading
-  // (it's Immich's search rank, not a project-default order). The
-  // rename makes the actual semantics explicit.
   { value: 'time',    label: 'Newest first' },
-  { value: 'plantae', label: 'Plantae confidence ↓' },
-  { value: 'score',   label: 'ID confidence ↓' },
-  { value: 'added',   label: 'Date added ↓' },
-  { value: 'rank',    label: 'Immich search rank' },
+  { value: 'added',   label: 'Recently added' },
+  { value: 'score',   label: 'Surest names first' },
+  { value: 'plantae', label: 'Most plant-like first' },
+  { value: 'rank',    label: 'Immich search order' },
 ];
+
+/** "Dec 2025" where the month differs from the tile before it. */
+function monthMarkers(rows: ResultRow[]): (string | null)[] {
+  let prev: string | null = null;
+  return rows.map(r => {
+    const m = r.captured_at?.slice(0, 7) ?? null;
+    const isNew = m !== prev;
+    prev = m;
+    return isNew && m ? new Date(`${m}-15T12:00:00`).toLocaleDateString('en-US', { year: 'numeric', month: 'short' }) : null;
+  });
+}
 
 export function Grid() {
   const filters = useFilters();
@@ -64,6 +66,7 @@ export function Grid() {
       place_id: filters.place_id,
       place_granularity: filters.place_granularity,
       place_min_photos: filters.place_min_photos,
+      place_guessed: filters.place_guessed,
       sort: filters.sort,
     }),
     [
@@ -71,7 +74,7 @@ export function Grid() {
       filters.has_person, filters.plantae, filters.include_non_plants,
       filters.near_lat, filters.near_lng, filters.near_radius,
       filters.place_id, filters.place_granularity, filters.place_min_photos,
-      filters.sort,
+      filters.place_guessed, filters.sort,
     ],
   );
   const fetchPage = useCallback(
@@ -101,50 +104,11 @@ export function Grid() {
   const data = list.meta;
   const { loading, error } = list;
 
-  // Super-group browse: Grid owns the /api/cluster-groups fetch — the
-  // back-bar needs the family NAME (not just "#4"), and the member strip
-  // below consumes the same payload. Server caches it, so this is cheap
-  // and never refetches per navigation within a cache generation.
-  const [groupsData, setGroupsData] = useState<ClusterGroup[] | null>(null);
-  useEffect(() => {
-    if (filters.group_by !== 'supergroup') { setGroupsData(null); return; }
-    let cancelled = false;
-    getClusterGroups()
-      .then(j => {
-        if (cancelled) return;
-        setGroupsData(j.ungrouped ? [...j.groups, j.ungrouped] : j.groups);
-      })
-      .catch(() => { if (!cancelled) setGroupsData([]); });
-    return () => { cancelled = true; };
-  }, [filters.group_by]);
-  const activeGroup = useMemo<ClusterGroup | null>(() => {
-    if (filters.group_by !== 'supergroup' || filters.supergroup == null) return null;
-    return groupsData?.find(g => g.group_id === filters.supergroup) ?? null;
-  }, [groupsData, filters.group_by, filters.supergroup]);
-
-  const activeFilterLabel: string | null = (() => {
-    // A map place is orthogonal to group_by: the marker click sets a
-    // centroid + radius on top of whatever taxonomy filter was active.
-    // It wins the title so the user can tell where the photos came from.
-    if (filters.near_lat != null && filters.near_lng != null) {
-      return `Place · ${filters.near_lat.toFixed(3)}, ${filters.near_lng.toFixed(3)}`;
-    }
-    const g = filters.group_by;
-    if (g === 'supergroup') {
-      if (activeGroup) return activeGroup.name;
-      return filters.supergroup != null ? `super-group #${filters.supergroup}` : null;
-    }
-    if (g === 'cluster') {
-      if (filters.cluster_id == null) return null;
-      // Prefer the server's card name ("Camellia"); fall back to the
-      // raw id until the first results page lands.
-      return data?.cluster_name || `cluster #${filters.cluster_id}`;
-    }
-    if (g === 'species') return filters.species ?? null;
-    if (g === 'genus') return filters.genus ?? null;
-    if (g === 'family') return filters.family ?? null;
-    return null;
-  })();
+  // A map place is orthogonal to group_by and wins the title, so it is
+  // clear where the photos came from.
+  const isPlace = filters.near_lat != null && filters.near_lng != null;
+  const taxon = { species: filters.species, genus: filters.genus, family: filters.family }[filters.group_by as string];
+  const title = isPlace ? 'Photos from this place' : taxon ?? 'All photos';
   const clearActiveFilter = () => {
     // Reached from the map → Back means "back to the map", not "back to
     // the cluster cards". The near triple is dropped either way.
@@ -156,20 +120,26 @@ export function Grid() {
         place_id: undefined,
         place_granularity: undefined,
         place_min_photos: undefined,
+        place_guessed: undefined,
         page: 0,
       });
       navigate('map');
       return;
     }
-    if (filters.group_by === 'supergroup') setFilters({ supergroup: undefined, page: 0 });
-    else if (filters.group_by === 'cluster') setFilters({ cluster_id: undefined, page: 0 });
-    else if (filters.group_by === 'species') setFilters({ species: undefined, page: 0 });
+    if (filters.group_by === 'species') setFilters({ species: undefined, page: 0 });
     else if (filters.group_by === 'genus') setFilters({ genus: undefined, page: 0 });
     else if (filters.group_by === 'family') setFilters({ family: undefined, page: 0 });
     navigate('browse-list');
   };
 
   const rowIds = useMemo(() => list.items.map(r => r.asset_id), [list.items]);
+  // Near-duplicates are stacked in the grid but stepped through in the viewer.
+  const viewerIds = useMemo(
+    () => list.items.flatMap(r => [r.asset_id, ...(r.near_dups ?? []).map(d => d.asset_id)]),
+    [list.items],
+  );
+  useViewerPaging(viewerIds, list);
+  const markers = useMemo(() => (filters.sort === 'time' ? monthMarkers(list.items) : null), [list.items, filters.sort]);
 
   // Load the next page near the bottom, the previous one near the top
   // (after a jump). Re-checked after every load: a short page can leave
@@ -199,32 +169,19 @@ export function Grid() {
 
   return (
     <div>
-      {/* Sticky back-bar at the top of the photo view. Per the mock:
-          Back button on the left, cluster/taxon name + count centered,
-          a small Filter button + sort dropdown on the right. Stays
-          visible while the user scrolls the photo grid. */}
       <div className="back-bar">
-        <button
-          type="button"
-          onClick={clearActiveFilter}
-          className="back-bar-back"
-          title={filters.near_lat != null ? 'Back to the map' : 'Back to all clusters'}
-        >
+        <button type="button" onClick={clearActiveFilter} className="back-bar-back" title={isPlace ? 'Back to the map' : 'Back to all plants'}>
           <BackArrowIcon />
-          <span className="text-xs font-medium hidden sm:inline">Back</span>
+          <span className="hidden text-[13px] sm:inline">{isPlace ? 'Map' : 'Plants'}</span>
         </button>
-
         <div className="back-bar-title">
-          <h2 className="back-bar-name">
-            {activeFilterLabel ?? 'all photos'}
-          </h2>
+          <h1 className={`back-bar-name ${!isPlace && (filters.group_by === 'genus' || filters.group_by === 'species') && taxon ? 'italic' : ''}`}>{title}</h1>
           {data?.pagination?.total != null && (
             <p className="back-bar-count">
               {data.pagination.total.toLocaleString()} photo{data.pagination.total === 1 ? '' : 's'}
             </p>
           )}
         </div>
-
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -253,16 +210,10 @@ export function Grid() {
         </div>
       </div>
 
-      {/* Cluster browse-sideways strip (nearest clusters by embedding
-          centroid similarity) — active while a CLUSTER filter is set.
-          The super-group variant (member clusters of the active family)
-          replaces it while a SUPER-GROUP filter is set. Each owns its
-          own gate; exactly one can render at a time. */}
-      <RelatedClusters />
-      {filters.group_by === 'supergroup' && <GroupMembersStrip group={activeGroup} />}
-
       {loading && !data ? (
-        <div className="p-10 text-center text-fg-1 whitespace-pre-wrap">Loading…</div>
+        <div className="grid grid-cols-3 gap-0.5 p-0.5 sm:grid-cols-4 sm:gap-1 sm:px-6 md:grid-cols-5 lg:grid-cols-6 2xl:grid-cols-8" aria-label="Loading photos">
+          {Array.from({ length: 24 }, (_, i) => <div key={i} className="shimmer aspect-square rounded-md bg-bg-2" />)}
+        </div>
       ) : error && !data ? (
         // Smart error surface: 401/403 hint at the HealthBanner (which
         // already shows a red "API key invalid" banner in this state);
@@ -281,7 +232,7 @@ export function Grid() {
           )}
           <button
             type="button"
-            className="mt-3 px-2.5 py-1 rounded border border-[#a44] bg-transparent text-red-300 text-sm hover:bg-[#3a1414]"
+            className="mt-3 px-2.5 py-1 rounded border border-score-red bg-transparent text-score-red text-sm hover:bg-bg-2"
             onClick={list.restart}
           >
             Retry
@@ -312,10 +263,7 @@ export function Grid() {
         />
       ) : (
         <>
-          {/* Responsive column count — packs more thumbnails on wider
-              screens. Photo cards are now aspect-square (per the
-              mock), so 8 columns fits comfortably at 2xl. */}
-          <div className={`p-0.5 sm:p-2 ${showScrubber ? 'pr-9 sm:pr-14' : ''}`}>
+          <div className={`px-0.5 pt-0.5 sm:pt-1 sm:pl-6 ${showScrubber ? 'pr-7 sm:pr-14' : 'sm:pr-6'}`}>
             {list.hasPrev && (
               <div ref={topRef} className="h-10 flex items-center justify-center text-[11px] text-fg-2">
                 {list.busy === 'prev' ? 'Loading…' : ''}
@@ -323,10 +271,10 @@ export function Grid() {
             )}
             <div
               ref={list.containerRef}
-              className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 2xl:grid-cols-8 gap-0.5 sm:gap-2"
+              className="grid grid-cols-3 gap-0.5 sm:grid-cols-4 sm:gap-1 md:grid-cols-5 lg:grid-cols-6 2xl:grid-cols-8"
             >
               {list.items.map((r, i) => (
-                <Card key={r.asset_id} row={r} siblings={rowIds} pos={list.baseOffset + i} />
+                <Card key={r.asset_id} row={r} siblings={rowIds} viewerIds={viewerIds} pos={list.baseOffset + i} marker={markers?.[i]} />
               ))}
             </div>
             <div
@@ -337,7 +285,7 @@ export function Grid() {
               {list.busy === 'next'
                 ? 'Loading…'
                 : !list.hasNext
-                  ? `End of results · ${(list.index?.n ?? list.baseOffset + list.items.length).toLocaleString()} photos`
+                  ? `All ${(list.index?.n ?? list.baseOffset + list.items.length).toLocaleString()} photos shown`
                   : ''}
             </div>
           </div>
@@ -352,24 +300,15 @@ export function Grid() {
       <Modal
         open={mapOpen}
         onClose={() => setMapOpen(false)}
-        title={`Map · ${activeFilterLabel ?? 'all photos'}`}
+        title={`Where ${taxon ?? 'your photos'} ${taxon ? 'was photographed' : 'were taken'}`}
         wide
       >
         <LocationMapView
           scope={mapScope}
           variant="modal"
-          scopeLabel={activeFilterLabel ?? undefined}
-          onOpenInGrid={(place, granularity, minPhotos) => {
+          onOpenInGrid={patch => {
             setMapOpen(false);
-            setFilters({
-              near_lat: place.latitude,
-              near_lng: place.longitude,
-              near_radius: Math.ceil(place.radius_m * 1.05),
-              place_id: place.id,
-              place_granularity: granularity,
-              place_min_photos: minPhotos,
-              page: 0,
-            });
+            setFilters(patch);
           }}
         />
       </Modal>
@@ -429,7 +368,7 @@ function FilteredEmpty({
         <p className="m-0">No photos in the library yet.</p>
         <button
           type="button"
-          className="mt-3 px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345] hover:border-accent"
+          className="mt-3 px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2 hover:border-accent"
           onClick={onBackToAll}
         >
           Back to all

@@ -170,7 +170,7 @@ export function ScrollScrubber({ index, position, onJump, busy = false }: Props)
 
   return (
     <div
-      className="group/scrub fixed right-0 bottom-0 z-20 w-9 select-none sm:w-14"
+      className="group/scrub fixed right-0 bottom-[var(--nav-h)] z-20 w-9 select-none sm:w-14"
       style={{ top }}
       aria-hidden="true"
     >

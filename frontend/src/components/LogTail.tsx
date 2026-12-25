@@ -49,7 +49,7 @@ export function LogTail({ active }: Props) {
     <pre
       ref={preRef}
       data-testid="log-tail"
-      className="m-0 p-2 px-3 bg-[#0c0c0e] text-[#bcb] text-[11px]/[1.4] font-mono overflow-auto whitespace-pre"
+      className="m-0 p-2 px-3 bg-transparent text-fg-1 text-[11px]/[1.4] font-mono overflow-auto whitespace-pre"
     >
       {lines.length === 0 ? '(no log lines yet — run a pipeline to populate)' : lines.join('\n')}
     </pre>

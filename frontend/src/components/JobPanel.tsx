@@ -116,7 +116,7 @@ function buildConfigs(): Record<Exclude<JobKind, 'idle'>, JobConfig> {
     // asset where it's currently NULL so the "has person" filter
     // works on the existing library.
     'person-backfill': {
-      title: () => 'Detect people in existing photos',
+      title: () => 'Find photos with people',
       confirmText: n => `Run YOLO over ${n.toLocaleString()} photos to detect people (~70 min for ~19k photos). No BioCLIP is involved — just the 17-label person+plant model. Skip if your library is small or you've never enabled the person filter.`,
       runningText: (added, total) => `Scanning ${added.toLocaleString()} / ${total.toLocaleString()} photos…`,
       doneSubject: () => 'photos scanned for person',
@@ -493,7 +493,7 @@ export function JobPanel() {
               {cfg.hasAlbumLink && active.progress.album_id && active.progress.album_url && (
                 <>
                   {' '}
-                  <a href={active.progress.album_url} target="_blank" rel="noopener noreferrer" className="text-[#7ad] hover:underline">
+                  <a href={active.progress.album_url} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
                     {active.progress.album_id.slice(0, 8)}…
                   </a>
                 </>

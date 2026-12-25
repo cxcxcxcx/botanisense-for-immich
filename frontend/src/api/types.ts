@@ -130,7 +130,7 @@ export interface TaxonomyEntry {
   name: string;
   n: number;
   // Most recent captured_at across all assets in this taxon — drives the
-  // "latest" sort chip in FilterCards so taxa with recent photos
+  // "latest" sort of the plant list so taxa with recent photos
   // bubble to the top.
   latest_captured_at: string | null;
   // Representative asset for this taxon — used as the thumbnail on the
@@ -207,6 +207,8 @@ export interface AssetDetail {
   // fallback. Renders as the top block of the asset-detail modal.
   plant_attribution: PlantAttribution;
   library_neighbors: LibraryNeighbor[];
+  /** Plant groups this photo is in, most boxes first. */
+  plant_groups?: { cluster_id: number; name: string; n_assets: number }[];
   knn: KnnRow | null;
 }
 
@@ -217,7 +219,7 @@ export interface ClusterSummary {
   top_species: { species: string; common_name: string | null; count: number }[];
   top_genus: { genus: string; count: number }[];
   // Most recent captured_at across all assets in this cluster — drives
-  // the "latest" sort chip in FilterCards so clusters with recent
+  // the "latest" sort of the plant list so clusters with recent
   // photos bubble to the top.
   latest_captured_at: string | null;
   // Representative asset for this cluster — used as the thumbnail on
@@ -820,4 +822,42 @@ export interface BboxClusteringStatus {
     n_noise: number | null;
     error: string | null;
   } | null;
+}
+
+/** A photo plus the plant box to keep in frame ([x, y, w, h] fractions;
+ *  null = whole photo). */
+export interface FramedPhoto {
+  asset_id: string;
+  detection_id: number | null;
+  captured_at: string | null;
+  box: [number, number, number, number] | null;
+}
+
+/** GET /api/home */
+export interface HomeResponse {
+  date: string;
+  season: {
+    cluster_id: number;
+    name: string;
+    n_season: number;
+    n_total: number;
+    n_years: number;
+    cover: FramedPhoto;
+  }[];
+  memories: { year: number; count: number; photos: FramedPhoto[] }[];
+  stats: { n_photos: number; first_year: number | null; last_year: number | null };
+}
+
+/** GET /api/bbox-clusters/{id}/profile */
+export interface PlantProfile {
+  cluster_id: number;
+  name: string;
+  n_assets: number;
+  /** Photos per calendar month, Jan..Dec, all years together. */
+  months: number[];
+  years: { year: number; count: number }[];
+  first_captured_at: string | null;
+  last_captured_at: string | null;
+  points: { asset_id: string; lat: number; lng: number; captured_at: string | null }[];
+  covers: FramedPhoto[];
 }

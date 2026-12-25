@@ -27,6 +27,24 @@ const STATUS_CLS: Record<string, string> = {
   error: 'status-error',
 };
 
+const STATUS_LABEL: Record<string, string> = {
+  idle: 'Not running',
+  running: 'Scanning',
+  done: 'Last scan finished',
+  stopped: 'Stopped',
+  error: 'Failed',
+};
+
+/** Stage names as the log uses them → what they do. */
+const STAGE_LABEL: Record<string, string> = {
+  search: 'finding photos',
+  species: 'naming plants',
+  cluster: 'grouping',
+  kingdom: 'checking for plants',
+  yolo: 'finding plants in photos',
+  'bbox-bioclip': 'naming each plant',
+};
+
 interface Props {
   /** When true, render only the badge + eta (browse-view header).
    *  Hides the progress bar + stage-time bar + legend. */
@@ -50,9 +68,9 @@ export function StatusPanel({ compact = false }: Props = {}) {
     try {
       const r = await stopPipeline();
       if (r.stopped) {
-        push({ kind: 'info', message: 'Stop requested — will unwind at the next batch boundary' }, 3000);
+        push({ kind: 'info', message: 'Stopping after the current batch.' }, 3000);
       } else {
-        push({ kind: 'info', message: 'No run was in progress' }, 2500);
+        push({ kind: 'info', message: 'No scan was running.' }, 2500);
       }
     } catch (err) {
       push({ kind: 'info', message: err instanceof Error ? err.message : String(err) }, 4000);
@@ -86,10 +104,11 @@ export function StatusPanel({ compact = false }: Props = {}) {
   const pipeline = data?.pipeline;
   const status = pipeline?.status || 'idle';
   const stage = pipeline?.stage || '';
-  const badgeText = stage ? `${status} · ${stage}` : status;
+  const label = STATUS_LABEL[status] ?? status;
+  const badgeText = stage && status === 'running' ? `${label}: ${STAGE_LABEL[stage] ?? stage}` : label;
   const etaParts: string[] = [];
-  if (pipeline?.rate != null) etaParts.push(`${pipeline.rate.toFixed(1)}/s`);
-  if (pipeline?.eta_seconds != null) etaParts.push(`~${Math.ceil(pipeline.eta_seconds)}s left`);
+  if (pipeline?.rate != null) etaParts.push(`${pipeline.rate.toFixed(1)} photos/s`);
+  if (pipeline?.eta_seconds != null) etaParts.push(`about ${fmtDuration(pipeline.eta_seconds)} left`);
 
   const projected: Record<string, number> = { ...stageTotals };
   if (pipeline && pipeline.status === 'running' && pipeline.stage && pipeline.stage_t0) {
@@ -99,7 +118,7 @@ export function StatusPanel({ compact = false }: Props = {}) {
   const totalDur = Object.values(projected).reduce((a, b) => a + b, 0);
   const bars = totalDur > 0
     ? Object.entries(projected).map(([k, dur]) => ({
-        key: k, label: k, dur,
+        key: k, label: k === 'total' ? 'took' : STAGE_LABEL[k] ?? k, dur,
         pct: (dur / totalDur) * 100,
         cls: STAGE_COLORS[k] || '',
       }))
@@ -108,7 +127,7 @@ export function StatusPanel({ compact = false }: Props = {}) {
   return (
     <div
       data-testid="status-panel"
-      className={`flex flex-col gap-2 font-mono text-[12px]/[1.6] border border-line2 rounded-lg bg-bg-1 p-3 ${compact ? 'text-[11px]' : ''}`}
+      className={`flex flex-col gap-2 text-[13px] border-t border-line pt-4`}
     >
       <div className="flex flex-wrap items-center gap-2">
         <span data-testid="status-badge" className={STATUS_CLS[status] || 'status-idle'}>{badgeText}</span>
@@ -117,10 +136,10 @@ export function StatusPanel({ compact = false }: Props = {}) {
             type="button"
             onClick={handleStop}
             disabled={stopping}
-            className="px-2 py-0.5 rounded text-[11px] danger-btn"
+            className="px-2 py-0.5 rounded-full text-[12.5px] danger-btn"
             title="Stop the running pipeline at the next batch boundary"
           >
-            {stopping ? 'stopping…' : 'Stop'}
+            {stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
         <progress
@@ -129,8 +148,8 @@ export function StatusPanel({ compact = false }: Props = {}) {
           value={pipeline?.chunk_idx || 0}
           max={pipeline?.chunk_total || 1}
         />
-        <small className="text-fg-1" style={{ display: pipeline?.eta_seconds != null ? 'inline' : 'none' }}>
-          {etaParts.join(' · ')}
+        <small className="text-fg-1" style={{ display: status === 'running' && pipeline?.eta_seconds != null ? 'inline' : 'none' }}>
+          {etaParts.join(', ')}
         </small>
         {/* In-app scheduler hint (UX-19b). Only renders when the
             server reports a `next_run_at` (i.e. PIPELINE_CRON is set).
@@ -147,7 +166,7 @@ export function StatusPanel({ compact = false }: Props = {}) {
       </div>
       {bars.length > 0 && (
         <>
-          <div className={`flex h-1.5 rounded overflow-hidden bg-bg-2 ${compact ? 'hidden' : ''}`}>
+          <div className={`flex h-1.5 rounded overflow-hidden bg-bg-2 ${compact || bars.length < 2 ? 'hidden' : ''}`}>
             {bars.map(b => (
               <span
                 key={b.key}
@@ -157,10 +176,10 @@ export function StatusPanel({ compact = false }: Props = {}) {
               />
             ))}
           </div>
-          <small className={`flex flex-wrap gap-x-4 gap-y-1 w-full text-[10px] text-fg-0 ${compact ? 'hidden' : ''}`}>
+          <small className={`flex flex-wrap gap-x-4 gap-y-1 w-full text-[12.5px] text-fg-0 ${compact ? 'hidden' : ''}`}>
             {bars.map(b => (
               <span key={b.key}>
-                <span className={`inline-block w-2 h-2 rounded-sm mr-1 align-middle ${b.cls}`}></span>
+                {b.cls && <span className={`inline-block w-2 h-2 rounded-sm mr-1 align-middle ${b.cls}`}></span>}
                 <span>{b.label}</span>
                 <span className="text-fg-1"> {fmtDuration(b.dur)}</span>
               </span>

@@ -166,7 +166,7 @@ export function KnnBuildModal({ open, onClose, onBuilt }: Props) {
             />
           </label>
           <div className="flex gap-2 justify-end pt-1">
-            <button type="button" className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]" onClick={onClose}>Cancel</button>
+            <button type="button" className="px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2" onClick={onClose}>Cancel</button>
             <button type="submit" disabled={submitting} className="px-2.5 py-1 rounded bg-accent-dark border border-accent text-white text-sm hover:bg-accent-hover disabled:opacity-50">
               {submitting ? 'Starting…' : 'Build'}
             </button>
@@ -194,14 +194,14 @@ export function KnnBuildModal({ open, onClose, onBuilt }: Props) {
               </small>
             )}
           </div>
-          <pre className="m-0 p-2 px-3 bg-[#0a0a0a] text-[#bcb] text-[11px]/[1.4] font-mono max-h-80 overflow-auto whitespace-pre-wrap border border-[#2a2a2a] rounded">
+          <pre className="m-0 p-2 px-3 bg-bg-0 text-fg-1 text-[11px]/[1.4] font-mono max-h-80 overflow-auto whitespace-pre-wrap border border-line rounded">
             {logs.length === 0 ? '(waiting for first log lines…)' : logs.join('\n')}
           </pre>
           <div className="flex gap-2 justify-end pt-1">
             {phase === 'done' || phase === 'error' ? (
-              <button type="button" className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]" onClick={onClose}>Close</button>
+              <button type="button" className="px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2" onClick={onClose}>Close</button>
             ) : (
-              <button type="button" className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]" onClick={onClose}>Hide (keeps running)</button>
+              <button type="button" className="px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2" onClick={onClose}>Hide (keeps running)</button>
             )}
           </div>
         </div>

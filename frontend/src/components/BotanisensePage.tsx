@@ -890,7 +890,7 @@ export function BotanisensePage() {
             </div>
           )}
           {error && (
-            <div role="alert" className="mb-4 rounded-lg border border-[#a44] bg-[#3a1414] px-3 py-2 text-[12.5px] text-red-200">
+            <div role="alert" className="mb-4 rounded-lg border border-score-red/60 bg-score-red/10 px-3 py-2 text-[12.5px] text-score-red">
               {error}
             </div>
           )}

@@ -2,8 +2,9 @@ import { navigate, topLevel, type View } from '../hooks/useRoute';
 import { useApp } from '../state/AppContext';
 import { getHealth } from '../api/endpoints';
 import type { HealthEngine } from '../api/types';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BOTANISENSE_ENABLED } from '../lib/features';
+import { PlantSearch } from './PlantSearch';
 import {
   APP_VERSION,
   BOTANISENSE_APP_URL,
@@ -94,94 +95,88 @@ export function Header({ view }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  return (
-    <header ref={headerRef} className="sticky top-0 z-50 bg-bg/95 backdrop-blur flex flex-nowrap items-center gap-2 sm:gap-3 py-1.5 px-3 sm:px-4 border-b border-line">
-      {/* Brand identity: app icon spanning the two-line stacked wordmark
-          (BotaniSense on top, smaller "for Immich" underneath) so both
-          left and right icons vertically span the two text lines on one row. */}
-      <a
-        href="#browse"
-        className="flex items-center gap-2 no-underline text-inherit min-w-0 shrink-0"
-        title="BotaniSense for Immich — home"
-      >
-        <BrandMark size={30} />
-        <span className="flex flex-col justify-center leading-none">
-          <span className="wordmark">BotaniSense</span>
-          <span className="wordmark-sub">for Immich</span>
-        </span>
-      </a>
+  const tabs: { id: ReturnType<typeof topLevel>; label: string; icon: ReactNode; go: () => void }[] = [
+    { id: 'browse-list', label: 'Browse', icon: <BrowseIcon />, go: () => navigate(browseTarget) },
+    { id: 'map', label: 'Map', icon: <MapIcon />, go: () => navigate('map') },
+    ...(BOTANISENSE_ENABLED
+      ? [{ id: 'botanisense' as const, label: 'Diary', icon: <DiaryIcon />, go: () => navigate('botanisense') }]
+      : []),
+    { id: 'run', label: 'Run / Sync', icon: <RunIcon />, go: () => navigate('run') },
+  ];
+  const iconBtn = 'flex h-9 w-9 items-center justify-center rounded-full text-fg-1 transition-colors hover:bg-bg-2 hover:text-fg';
 
-      {/* Right-side group: tab strip + theme + info, vertically centered
-          across the same two-line height as the brand lockup. */}
-      <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
-        {isMobileEngine && (
-          <span
-            className="hidden sm:inline-flex items-center gap-1 text-[0.65rem] uppercase tracking-wider text-accent border border-accent/40 rounded px-1.5 py-[2px]"
-            title={`Engine: ${engine?.id}${engine?.package ? ` (${engine.package})` : ''} · detector: ${engine?.yolo_backend ?? 'world'}`}
-          >
-            S0 mobile
+  return (
+    <>
+      <header ref={headerRef} className="sticky top-0 z-50 flex h-14 items-center gap-2 bg-bg/90 px-3 backdrop-blur-md sm:gap-4 sm:px-6">
+        <a href="#browse" className="flex min-w-0 shrink-0 items-center gap-2.5 text-inherit no-underline" title="BotaniSense for Immich — home">
+          <BrandMark size={32} />
+          <span className="flex flex-col justify-center leading-none">
+            <span className="wordmark">BotaniSense</span>
+            <span className="wordmark-sub">for Immich</span>
           </span>
-        )}
-        <div className="inline-flex gap-0.5 sm:gap-1 p-[3px] bg-bg-1 border border-line2 rounded-lg" role="tablist" aria-label="View">
-          <button
-            role="tab"
-            aria-selected={active === 'browse-list'}
-            className={`flex items-center gap-1.5 border border-transparent rounded-md cursor-pointer py-[3px] px-2 sm:px-3 text-[0.8rem] sm:text-xs ${active === 'browse-list' ? 'bg-accent text-bg border-accent' : 'bg-transparent text-fg-0 hover:text-fg hover:border-[#444]'}`}
-            onClick={() => navigate(browseTarget)}
-          >
-            <BrowseIcon />
-            <span className="hidden sm:inline">Browse</span>
-          </button>
-          <button
-            role="tab"
-            aria-selected={active === 'map'}
-            className={`flex items-center gap-1.5 border border-transparent rounded-md cursor-pointer py-[3px] px-2 sm:px-3 text-[0.8rem] sm:text-xs ${active === 'map' ? 'bg-accent text-bg border-accent' : 'bg-transparent text-fg-0 hover:text-fg hover:border-[#444]'}`}
-            onClick={() => navigate('map')}
-          >
-            <MapIcon />
-            <span className="hidden sm:inline">Map</span>
-          </button>
-          {BOTANISENSE_ENABLED && (
+        </a>
+
+        <nav className="ml-2 hidden items-center gap-1 sm:flex" aria-label="Pages">
+          {tabs.map(t => (
             <button
-              role="tab"
-              aria-selected={active === 'botanisense'}
-              title="BotaniSense diary"
-              className={`flex items-center gap-1.5 border border-transparent rounded-md cursor-pointer py-[3px] px-2 sm:px-3 text-[0.8rem] sm:text-xs ${active === 'botanisense' ? 'bg-accent text-bg border-accent' : 'bg-transparent text-fg-0 hover:text-fg hover:border-[#444]'}`}
-              onClick={() => navigate('botanisense')}
+              key={t.id}
+              type="button"
+              onClick={t.go}
+              aria-current={active === t.id ? 'page' : undefined}
+              className={`rounded-full px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
+                active === t.id ? 'bg-accent/15 text-accent' : 'text-fg-1 hover:text-fg'
+              }`}
             >
-              <DiaryIcon />
-              <span className="hidden sm:inline">Diary</span>
+              {t.label}
             </button>
+          ))}
+        </nav>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {isMobileEngine && (
+            <span
+              className="mr-1 hidden rounded border border-accent/40 px-1.5 py-[2px] text-[11px] text-accent sm:inline-flex"
+              title={`Engine: ${engine?.id}${engine?.package ? ` (${engine.package})` : ''} · detector: ${engine?.yolo_backend ?? 'world'}`}
+            >
+              S0 mobile
+            </span>
           )}
+          <PlantSearch />
           <button
-            role="tab"
-            aria-selected={active === 'run'}
-            className={`flex items-center gap-1.5 border border-transparent rounded-md cursor-pointer py-[3px] px-2 sm:px-3 text-[0.8rem] sm:text-xs ${active === 'run' ? 'bg-accent text-bg border-accent' : 'bg-transparent text-fg-0 hover:text-fg hover:border-[#444]'}`}
-            onClick={() => navigate('run')}
+            type="button"
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className={iconBtn}
+            onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
           >
-            <RunIcon />
-            <span className="hidden sm:inline">Run / Sync</span>
+            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>
+          <AboutMenu
+            detail={engine ? `engine ${engineLabel(engine)}, detector ${engine.yolo_backend ?? '?'}` : undefined}
+          />
         </div>
-        {/* Theme toggle — sun/moon icon flips data-theme between light
-            and dark. State is mirrored to <html data-theme> via the
-            useEffect above and persisted in localStorage. Inline
-            bootstrap in index.html reads the same key on first paint
-            to avoid a flash of the wrong theme. */}
-        <button
-          type="button"
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="p-1.5 rounded border border-line2 text-fg-1 hover:text-fg hover:border-accent"
-          onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
-        >
-          {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-        </button>
-        <AboutMenu
-          detail={engine ? `engine ${engineLabel(engine)}, detector ${engine.yolo_backend ?? '?'}` : undefined}
-        />
-      </div>
-    </header>
+      </header>
+
+      {/* Phones: the pages live within thumb reach, with their names. */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-bg/95 backdrop-blur-md sm:hidden"
+        style={{ height: 'var(--nav-h)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        aria-label="Pages"
+      >
+        {tabs.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={t.go}
+            aria-current={active === t.id ? 'page' : undefined}
+            className={`flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium ${active === t.id ? 'text-accent' : 'text-fg-1'}`}
+          >
+            <span className="[&>svg]:h-[21px] [&>svg]:w-[21px]">{t.icon}</span>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+    </>
   );
 }
 
@@ -225,7 +220,7 @@ function AboutMenu({ detail }: { detail?: string }) {
         aria-expanded={open}
         aria-haspopup="menu"
         title="About and feedback"
-        className="p-1.5 rounded border border-line2 text-fg-1 hover:text-fg hover:border-accent"
+        className="flex h-9 w-9 items-center justify-center rounded-full text-fg-1 transition-colors hover:bg-bg-2 hover:text-fg"
         onClick={() => setOpen(o => !o)}
       >
         <InfoIcon />
@@ -266,7 +261,7 @@ function AboutMenu({ detail }: { detail?: string }) {
 
 function InfoIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="10" />
       <line x1="12" y1="16" x2="12" y2="12" />
       <line x1="12" y1="8" x2="12.01" y2="8" />
@@ -276,7 +271,7 @@ function InfoIcon() {
 
 function BrowseIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
       <circle cx="8.5" cy="8.5" r="1.5" />
       <polyline points="21 15 16 10 5 21" />
@@ -286,7 +281,7 @@ function BrowseIcon() {
 
 function MapIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
       <circle cx="12" cy="10" r="3" />
     </svg>
@@ -295,7 +290,7 @@ function MapIcon() {
 
 function DiaryIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
       <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
     </svg>
@@ -304,7 +299,7 @@ function DiaryIcon() {
 
 function RunIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <polyline points="4 17 10 11 4 5" />
       <line x1="12" y1="19" x2="20" y2="19" />
     </svg>
@@ -313,7 +308,7 @@ function RunIcon() {
 
 function SunIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2v2" />
       <path d="M12 20v2" />
@@ -329,7 +324,7 @@ function SunIcon() {
 
 function MoonIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
     </svg>
   );

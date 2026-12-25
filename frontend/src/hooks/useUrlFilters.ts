@@ -93,6 +93,7 @@ export function parseUrlFilters(search: string = window.location.search): Filter
     const pg = sp.get('place_gran');
     f.place_granularity = pg === 'wide' ? 'wide' : pg === 'region' ? 'region' : 'fine';
     f.place_min_photos = num(sp.get('place_min')) ?? 2;
+    if (sp.get('place_guessed') === 'exclude') f.place_guessed = 'exclude';
   }
   return f;
 }
@@ -123,6 +124,7 @@ export function buildUrl(f: Filters): string {
       sp.set('place', f.place_id);
       sp.set('place_gran', f.place_granularity ?? 'fine');
       sp.set('place_min', String(f.place_min_photos ?? 2));
+      if (f.place_guessed) sp.set('place_guessed', f.place_guessed);
     }
   }
   if (f.page) sp.set('page', String(f.page));
@@ -187,6 +189,7 @@ export function useUrlFilters() {
       next.place_id = undefined;
       next.place_granularity = undefined;
       next.place_min_photos = undefined;
+      next.place_guessed = undefined;
     }
     // has_person changes (including toggling off) re-paginate to 0 so
     // the user lands on page 1 of the new result set.

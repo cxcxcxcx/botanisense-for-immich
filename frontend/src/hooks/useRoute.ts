@@ -68,7 +68,7 @@ export function navigate(view: View): void {
 }
 
 /**
- * Convenience navigation from the FilterCards → Grid transition.
+ * Convenience navigation from the plant list → photo grid step.
  * Used by the back-to-filters button too.
  */
 export function goToBrowseList(): void { navigate('browse-list'); }

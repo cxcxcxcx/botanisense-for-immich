@@ -170,7 +170,7 @@ export default function BotanisenseAssetActions({ assetId, detail }: { assetId: 
       >
         <LeafIcon size={13} />
         <span>
-          Keep this plant in a diary — <span className="underline">connect BotaniSense</span>
+          Keep this plant in a diary: <span className="underline">connect BotaniSense</span>
         </span>
       </button>
     );

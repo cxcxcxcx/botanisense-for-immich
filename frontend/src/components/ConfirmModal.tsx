@@ -34,7 +34,7 @@ export function ConfirmModal({
 }: Props) {
   const confirmText = confirmLabel ?? (danger ? 'Remove' : 'Confirm');
   const confirmCls = danger
-    ? 'px-2.5 py-1 rounded bg-[#7a2a2a] border border-[#a44] text-white text-sm hover:bg-[#a44]'
+    ? 'px-2.5 py-1 rounded bg-[#7a2a2a] border border-score-red/60 text-white text-sm hover:bg-[#a44]'
     : 'px-2.5 py-1 rounded bg-accent-dark border border-accent text-white text-sm hover:bg-accent-hover';
   return (
     <Modal open={open} onClose={onClose} title={title}>
@@ -43,7 +43,7 @@ export function ConfirmModal({
         <footer className="flex gap-2 mt-2 justify-end">
           <button
             type="button"
-            className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]"
+            className="px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2"
             onClick={onClose}
           >
             {cancelLabel}

@@ -8,6 +8,8 @@ import type {
   BboxClusteringStatus,
   BboxClustersResponse,
   BboxNeighborsResponse,
+  HomeResponse,
+  PlantProfile,
 } from './types';
 import type {
   AssetDetail,
@@ -61,6 +63,17 @@ export const getClusters  = (plantae?: 'plant' | 'non_plant' | 'uncertain') =>
 // single-photo places" toggle.
 export const getMapClusters = (q: MapClustersQuery) =>
   fetchJson<MapClustersResponse>('/api/map/clusters', { query: q });
+
+// Named plant groups photographed at one or more map places.
+export const getMapPlants = (q: { place_id: string; place_granularity: string; place_min_photos: number; place_guessed: string }) =>
+  fetchJson<{ plants: { cluster_id: number; name: string; count: number }[] }>('/api/map/plants', { query: q });
+
+// Season picks + "on this day". `date` is the browser's local date.
+export const getHome = (date: string) =>
+  fetchJson<HomeResponse>('/api/home', { query: { date } });
+
+export const getPlantProfile = (cluster_id: number) =>
+  fetchJson<PlantProfile>(`/api/bbox-clusters/${cluster_id}/profile`);
 
 // ---- Inferred locations (local only) ------------------------------------
 // Coordinates guessed from GPS-tagged temporal neighbours. Stored in the

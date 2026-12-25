@@ -1,24 +1,29 @@
-// Full-screen photo viewer: the photo (with its plant boxes) fills the left,
-// a fixed-width info panel on the right (below the photo on phones). Opened
-// from any grid; ←/→ step through the list it was opened from.
+// Full-screen photo viewer: the photo fills the left with a filmstrip of its
+// neighbours below, an info panel sits on the right (below the photo on
+// phones; "i" hides it). Opened from any grid; ←/→ or a swipe step through
+// the list it was opened from.
 //
 // The panel reads top to bottom by how often each part is wanted:
-//   name + date → BotaniSense (only in builds with it) → plants in the photo
+//   name + date → its plant groups, map → BotaniSense (only in builds with it) → plants in the photo
 //   → similar box (after clicking a box) → similar photos → details → debug.
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getAsset, reclassifyBbox, reclassify, getConfig, getKnnStatus } from '../api/endpoints';
 import type { KnnStatus, AssetDetail as AssetDetailType, PlantAttributionRow } from '../api/types';
 import { thumbUrl } from '../lib/thumb';
 import { Predictions } from './Predictions';
 import { KnnRefNeighbors } from './KnnRefNeighbors';
 import { DetectionBlock } from './DetectionBlock';
-import { BboxImage } from './BboxImage';
+import { Filmstrip } from './Filmstrip';
+import { PhotoStage, type BoxMode } from './PhotoStage';
 import { BboxNeighbors } from './BboxNeighbors';
 import { useApp, useModal } from '../state/AppContext';
 import { useToasts } from './ToastProvider';
 import { formatPct } from '../lib/format';
 import { copyTextOrSelect } from '../lib/clipboard';
 import { usePersistedState } from '../hooks/usePersistedState';
+import { useUrlFilters } from '../hooks/useUrlFilters';
+import { navigate } from '../hooks/useRoute';
+import { showOnMap } from '../lib/mapView';
 import { BOTANISENSE_ENABLED } from '../lib/features';
 
 // Compiled out (with firebase) unless the BotaniSense build switch is on.
@@ -48,17 +53,12 @@ function googleSearchUrl(term: string, hint?: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 }
 
-function TaxChip({ rank, label }: { rank: 'kingdom' | 'family' | 'genus'; label: string }) {
-  const cls = { kingdom: 'tax-chip-kingdom', family: 'tax-chip-family', genus: 'tax-chip-genus' }[rank];
-  return <span className={`px-2 py-0.5 rounded ${cls} text-[12px] font-medium`}>{label}</span>;
-}
-
 /** A titled block of the info panel. */
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="border-t border-line px-5 py-4">
       <div className="mb-2.5 flex items-baseline justify-between gap-2">
-        <h3 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-fg-2">{title}</h3>
+        <h3 className="m-0 text-[14px] font-semibold text-fg">{title}</h3>
         {aside}
       </div>
       {children}
@@ -66,19 +66,19 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-type BoxMode = 'all' | 'confident' | 'off';
-const BOX_MODES: BoxMode[] = ['all', 'confident', 'off'];
-const BOX_LABEL: Record<BoxMode, string> = { all: 'All boxes', confident: 'Confident boxes', off: 'No boxes' };
-const isBoxMode = (v: unknown): v is BoxMode => v === 'all' || v === 'confident' || v === 'off';
+const BOX_MODES: BoxMode[] = ['auto', 'all', 'off'];
+const BOX_LABEL: Record<BoxMode, string> = { auto: 'Boxes on hover', all: 'All boxes', off: 'No boxes' };
+const isBoxMode = (v: unknown): v is BoxMode => v === 'auto' || v === 'all' || v === 'off';
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 function formatWhen(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
-  return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('en-US', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 /** Headline for the photo: the biggest-scoring plant's common name, else its
- *  latin name, else the whole-photo top-1. */
+ *  latin name, else the whole-photo top-1, else when it was taken. */
 function headline(data: AssetDetailType): { title: string; latin: string | null } {
   const r = data.plant_attribution?.rows?.[0];
   const top = data.top_predictions[0];
@@ -86,48 +86,55 @@ function headline(data: AssetDetailType): { title: string; latin: string | null 
   const common = r ? r.common_name : top?.common_name;
   if (common) return { title: common, latin: species || null };
   if (species) return { title: species, latin: null };
-  return { title: data.original_file_name, latin: null };
+  const taken = data.captured_at
+    ? new Date(data.captured_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+    : data.original_file_name;
+  return { title: taken, latin: null };
 }
 
 function PlantRow({
   r,
   onSimilar,
+  onHover,
 }: {
   r: PlantAttributionRow;
   onSimilar?: () => void;
+  onHover: (on: boolean) => void;
 }) {
   const impliedGenus = !!(r.genus && r.species && r.species.toLowerCase().split(/\s+/)[0] === r.genus.toLowerCase());
   const query = r.genus && !impliedGenus ? `${r.genus} ${r.species}` : r.species;
   return (
-    <li className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-bg-2">
+    <li className="group flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-bg-2" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
       <div className="min-w-0 flex-1">
         <a
           href={googleSearchUrl(query, 'plant')}
           target="_blank"
           rel="noopener noreferrer"
           title={`Search the web for "${r.species}"`}
-          className="block truncate text-[13.5px] font-semibold italic text-fg no-underline hover:text-accent"
+          className="block truncate font-display text-[15px] italic text-fg no-underline hover:text-accent"
         >
           {r.species}
         </a>
-        {r.common_name && <div className="truncate text-[11.5px] text-fg-1">{r.common_name}</div>}
+        {r.common_name && <div className="truncate text-[12.5px] text-fg-1">{r.common_name}</div>}
       </div>
       {onSimilar && (
         <button
           type="button"
           onClick={onSimilar}
-          className="shrink-0 rounded border border-line2 px-1.5 py-[1px] text-[11px] text-fg-1 opacity-0 transition-opacity hover:border-accent hover:text-fg focus:opacity-100 group-hover:opacity-100"
+          className="shrink-0 rounded border border-line2 px-2 py-0.5 text-[12px] text-fg-1 transition-opacity hover:border-accent hover:text-fg focus:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"
           title="Find this plant's box in other photos"
         >
           Similar
         </button>
       )}
-      <span className="plants-score shrink-0 text-[12.5px] font-medium tabular-nums">{formatPct(r.score)}</span>
+      <span className="plants-score shrink-0 text-[12.5px] font-medium tabular-nums">{formatPct(r.score, 0)}</span>
     </li>
   );
 }
 
 const PLANTS_SHOWN = 6;
+const NO_BOXES: AssetDetailType['detections'] = [];
+const NO_IDS: number[] = [];
 
 export function AssetViewer() {
   const modal = useModal();
@@ -169,10 +176,11 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const [data, setData] = useState<AssetDetailType | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [copied, setCopied] = useState(false);
-  const [boxMode, setBoxMode] = usePersistedState<BoxMode>('botanisense:viewer-boxes', 'all', isBoxMode);
+  const [boxMode, setBoxMode] = usePersistedState<BoxMode>('botanisense:viewer-box-mode', 'auto', isBoxMode);
+  const [panel, setPanel] = usePersistedState<boolean>('botanisense:viewer-info', true, isBool);
+  const [activeBox, setActiveBox] = useState<number | null>(null);
   const [similarDetectionId, setSimilarDetectionId] = useState<number | null>(null);
   const [showAllPlants, setShowAllPlants] = useState(false);
-  const [usePreview, setUsePreview] = useState(false);
   const [immichPublicUrl, setImmichPublicUrl] = useState<string | null>(null);
   // Box search needs the bbox backfill; /api/config reports the row count.
   const [bboxCount, setBboxCount] = useState(0);
@@ -182,7 +190,8 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const assetIdRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const [stageH, setStageH] = useState(480);
+  const lastStep = useRef(0);
+  const setFilters = useUrlFilters();
   const { dispatch } = useApp();
   const push = useToasts();
 
@@ -202,21 +211,33 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
     setData(null);
     setError(null);
     setCopied(false);
-    setUsePreview(false);
+    setActiveBox(null);
     setSimilarDetectionId(null);
     setShowAllPlants(false);
     panelRef.current?.scrollTo({ top: 0 });
-    getAsset(assetId)
-      .then(d => { if (!cancelled) setData(d); })
-      .catch(e => { if (!cancelled) setError(e); });
-    return () => { cancelled = true; };
+    // Flicking through: only ask for the photo that is stopped on.
+    const now = Date.now();
+    const wait = now - lastStep.current < 500 ? 300 : 0;
+    lastStep.current = now;
+    const timer = window.setTimeout(() => {
+      getAsset(assetId)
+        .then(d => { if (!cancelled) setData(d); })
+        .catch(e => { if (!cancelled) setError(e); });
+    }, wait);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [assetId]);
 
   // Warm the neighbours' previews so stepping feels instant.
   useEffect(() => {
-    for (const id of [nextId, prevId]) {
-      if (id) new Image().src = thumbUrl(id, 'preview');
-    }
+    const timer = window.setTimeout(() => {
+      for (const id of [nextId, prevId]) {
+        if (id) new Image().src = thumbUrl(id, 'preview');
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [nextId, prevId]);
 
   useEffect(() => {
@@ -245,21 +266,11 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
       if (dialogs[dialogs.length - 1] !== stageRef.current?.closest('dialog')) return;
       if (e.key === 'ArrowLeft' && prevId) { e.preventDefault(); go(prevId); }
       if (e.key === 'ArrowRight' && nextId) { e.preventDefault(); go(nextId); }
+      if (e.key === 'i') setPanel(!panel);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [prevId, nextId, go]);
-
-  // The photo is as tall as the stage allows.
-  useLayoutEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const update = () => setStageH(Math.max(160, el.clientHeight - 32));
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  }, [prevId, nextId, go, panel, setPanel]);
 
   const handleReclassifyAll = async () => {
     if (knnBusy) return;
@@ -314,101 +325,133 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const plantaeScore = data?.taxon_scores?.Plantae;
   const debugDetections = (data?.detections ?? []).filter(d => d.score >= 0.2);
   const findSimilar = (id: number) => {
+    setPanel(true);
     setSimilarDetectionId(id);
     window.setTimeout(() => document.getElementById('viewer-similar')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
 
+  // Leave the viewer for a page of the app.
+  const leaveTo = (go: () => void) => {
+    close();
+    go();
+  };
+  const film = !!siblings && index >= 0 && siblings.length > 1;
+
   const chromeBtn =
-    'flex h-9 items-center gap-1.5 rounded-full bg-black/45 px-3 text-[12.5px] text-white/90 backdrop-blur outline-none hover:bg-black/70 hover:text-white focus-visible:ring-2 focus-visible:ring-white/60';
+    'flex h-9 items-center gap-1.5 rounded-full bg-black/45 text-[12.5px] text-white/90 backdrop-blur outline-none hover:bg-black/70 hover:text-white focus-visible:ring-2 focus-visible:ring-white/60';
+  const arrow =
+    'absolute top-1/2 hidden h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white/85 backdrop-blur transition-opacity hover:bg-black/70 hover:text-white [@media(hover:hover)]:flex';
 
   return (
     <div className="flex h-full flex-col lg:flex-row">
-      {/* ---------- photo stage ---------- */}
-      <div ref={stageRef} className="relative flex h-[46dvh] shrink-0 items-center justify-center bg-black lg:h-full lg:flex-1">
-        {data && (
-          <BboxImage
+      <div ref={stageRef} className={`relative flex flex-col bg-black lg:h-full lg:min-w-0 lg:flex-1 ${panel ? 'h-[52dvh] shrink-0' : 'min-h-0 flex-1'}`}>
+        <div className="relative min-h-0 flex-1">
+          <PhotoStage
             key={assetId}
-            src={thumbUrl(assetId, usePreview ? 'preview' : 'fullsize')}
-            detections={boxMode === 'off' ? [] : data.detections}
-            highlightDetectionIds={boxMode === 'off' ? [] : attribution?.highlight_detection_ids ?? []}
-            minScore={boxMode === 'confident' ? 0.5 : 0.25}
-            onDetectionClick={bboxCount > 0 && boxMode !== 'off' ? findSimilar : undefined}
-            fit="contain"
-            maxHeight={stageH}
-            ariaLabel={data.original_file_name}
-            onError={() => setUsePreview(true)}
+            assetId={assetId}
+            alt={data?.original_file_name ?? ''}
+            detections={data?.detections ?? NO_BOXES}
+            highlightIds={attribution?.highlight_detection_ids ?? NO_IDS}
+            boxMode={boxMode}
+            activeId={activeBox}
+            onBoxClick={bboxCount > 0 ? findSimilar : undefined}
+            onPrev={prevId ? () => go(prevId) : undefined}
+            onNext={nextId ? () => go(nextId) : undefined}
+            onClose={close}
           />
-        )}
-        {!data && !error && <div className="text-[13px] text-white/50">Loading…</div>}
-        {error && <div className="px-6 text-center text-[13px] text-red-300">Failed to load photo: {error.message}</div>}
+          {error && <div className="absolute inset-x-0 bottom-6 px-6 text-center text-[13px] text-red-300">Could not load the details of this photo: {error.message}</div>}
 
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3">
-          <div className="pointer-events-auto flex items-center gap-2">
-            <button type="button" className={`${chromeBtn} w-9 justify-center px-0`} onClick={close} aria-label="Close" title="Close (Esc)">
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3">
+            <button type="button" className={`${chromeBtn} pointer-events-auto w-9 justify-center`} onClick={close} aria-label="Close" title="Close (Esc)">
               <IconX />
             </button>
-            {siblings && index >= 0 && siblings.length > 1 && (
-              <span className="rounded-full bg-black/45 px-2.5 py-1 text-[12px] tabular-nums text-white/80 backdrop-blur">
-                {index + 1} / {siblings.length}
-              </span>
-            )}
+            <div className="pointer-events-auto flex items-center gap-2">
+              {(data?.detections?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className={`${chromeBtn} px-3`}
+                  onClick={() => setBoxMode(BOX_MODES[(BOX_MODES.indexOf(boxMode) + 1) % BOX_MODES.length]!)}
+                  aria-label={`Plant boxes: ${BOX_LABEL[boxMode]}`}
+                  title="Plant boxes: on hover, always, or never"
+                >
+                  <IconBoxes />
+                  <span className="hidden sm:inline">{BOX_LABEL[boxMode]}</span>
+                </button>
+              )}
+              {immichHref && (
+                <a href={immichHref} target="_blank" rel="noopener noreferrer" className={`${chromeBtn} px-3 no-underline`} title="Open this photo in Immich">
+                  Immich
+                  <IconExternal />
+                </a>
+              )}
+              <button type="button" className={`${chromeBtn} w-9 justify-center ${panel ? 'bg-white/25' : ''}`} onClick={() => setPanel(!panel)} aria-pressed={panel} aria-label="Photo details" title="Details (i)">
+                <Svg size={18}><circle cx="12" cy="12" r="9" /><line x1="12" y1="11" x2="12" y2="16" /><line x1="12" y1="8" x2="12" y2="8" /></Svg>
+              </button>
+            </div>
           </div>
-          <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              className={chromeBtn}
-              onClick={() => setBoxMode(BOX_MODES[(BOX_MODES.indexOf(boxMode) + 1) % BOX_MODES.length]!)}
-              title={`${BOX_LABEL[boxMode]} — click to switch (all ≥25% · confident ≥50% · none)`}
-            >
-              <IconBoxes />
-              <span className="hidden sm:inline">{BOX_LABEL[boxMode]}</span>
-            </button>
-            {immichHref && (
-              <a href={immichHref} target="_blank" rel="noopener noreferrer" className={`${chromeBtn} no-underline`} title="Open this photo in Immich">
-                <span className="hidden sm:inline">Immich</span>
-                <IconExternal />
-              </a>
-            )}
-          </div>
-        </div>
 
-        {prevId && (
-          <button
-            type="button"
-            onClick={() => go(prevId)}
-            aria-label="Previous photo"
-            title="Previous (←)"
-            className="absolute left-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white/85 backdrop-blur hover:bg-black/70 hover:text-white"
-          >
-            <IconLeft />
-          </button>
-        )}
-        {nextId && (
-          <button
-            type="button"
-            onClick={() => go(nextId)}
-            aria-label="Next photo"
-            title="Next (→)"
-            className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white/85 backdrop-blur hover:bg-black/70 hover:text-white"
-          >
-            <IconRight />
-          </button>
+          {prevId && (
+            <button type="button" onClick={() => go(prevId)} aria-label="Previous photo" title="Previous (←)" className={`${arrow} left-3`}>
+              <IconLeft />
+            </button>
+          )}
+          {nextId && (
+            <button type="button" onClick={() => go(nextId)} aria-label="Next photo" title="Next (→)" className={`${arrow} right-3`}>
+              <IconRight />
+            </button>
+          )}
+        </div>
+        {film && (
+          <div className={`h-[74px] shrink-0 ${panel ? 'hidden lg:block' : ''}`}>
+            <Filmstrip ids={siblings} index={index} onPick={go} />
+          </div>
         )}
       </div>
 
       {/* ---------- info panel ---------- */}
       <div
         ref={panelRef}
-        className="min-h-0 flex-1 overflow-y-auto border-line bg-bg-1 text-[13px] lg:w-[400px] lg:flex-none lg:border-l xl:w-[440px]"
+        className={`min-h-0 flex-1 overflow-y-auto bg-bg-1 text-[13px] lg:w-[400px] lg:flex-none xl:w-[430px] ${panel ? '' : 'hidden'}`}
       >
         {data && head && (
           <>
-            <header className="px-5 pt-5 pb-4">
-              <h2 className="m-0 text-[19px] font-semibold leading-snug text-fg">{head.title}</h2>
-              {head.latin && <div className="mt-0.5 text-[13px] italic text-fg-1">{head.latin}</div>}
-              <div className="mt-2 text-[12px] text-fg-2">
-                {[formatWhen(data.captured_at), data.has_person ? 'person in photo' : ''].filter(Boolean).join(' · ') || data.original_file_name}
+            <header className="px-5 pt-6 pb-5">
+              <h2 className="m-0 font-display text-[28px] font-semibold leading-tight text-fg">{head.title}</h2>
+              {head.latin && <div className="mt-1 font-display text-[15px] italic text-fg-1">{head.latin}</div>}
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-fg-1">
+                <span>{formatWhen(data.captured_at) || data.original_file_name}</span>
+                {data.latitude != null && data.longitude != null && (
+                  <button
+                    type="button"
+                    className="text-accent hover:underline"
+                    onClick={() => leaveTo(() => {
+                      showOnMap(data.latitude!, data.longitude!);
+                      navigate('map');
+                    })}
+                  >
+                    Show on map
+                  </button>
+                )}
               </div>
+              {(data.plant_groups?.length ?? 0) > 0 && (
+                <div className="mt-4 flex flex-col gap-1.5">
+                  {data.plant_groups!.slice(0, 4).map(g => (
+                    <button
+                      key={g.cluster_id}
+                      type="button"
+                      onClick={() => leaveTo(() => {
+                        setFilters({ group_by: 'cluster', cluster_id: g.cluster_id, page: 0 });
+                        navigate('browse-content');
+                      })}
+                      className="flex items-center gap-3 rounded-xl bg-bg-2 px-3.5 py-2.5 text-left transition-colors hover:bg-line2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-display text-[16px] font-semibold text-fg">{g.name === 'Mixed' ? 'Unnamed look-alikes' : g.name}</span>
+                      <span className="shrink-0 text-[12.5px] tabular-nums text-fg-1">{g.n_assets.toLocaleString()} photos</span>
+                      <span className="text-fg-1"><IconChevron /></span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {BotanisenseAssetActions && (
                 <div className="mt-3.5">
                   <Suspense fallback={null}>
@@ -422,24 +465,18 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
               title="Plants in this photo"
               aside={rows.length > 0 ? <span className="text-[11px] text-fg-2">{rows.length} found</span> : null}
             >
-              {(taxon?.kingdom || taxon?.family || taxon?.genus) && (
-                <div className="mb-2.5 flex flex-wrap items-center gap-1 text-fg-2">
-                  {taxon?.kingdom && <TaxChip rank="kingdom" label={taxon.kingdom} />}
+              {(taxon?.family || taxon?.genus) && (
+                <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[13px] text-fg-1">
                   {taxon?.family && (
-                    <>
-                      <IconChevron />
-                      <a href={googleSearchUrl(taxon.family, 'plant family')} target="_blank" rel="noopener noreferrer" className="no-underline" title={`Search the web for family ${taxon.family}`}>
-                        <TaxChip rank="family" label={taxon.family} />
-                      </a>
-                    </>
+                    <a href={googleSearchUrl(taxon.family, 'plant family')} target="_blank" rel="noopener noreferrer" className="text-fg-1 no-underline hover:text-accent" title={`Search the web for family ${taxon.family}`}>
+                      {taxon.family}
+                    </a>
                   )}
+                  {taxon?.family && taxon?.genus && <IconChevron />}
                   {taxon?.genus && (
-                    <>
-                      <IconChevron />
-                      <a href={googleSearchUrl(taxon.genus, 'plant genus')} target="_blank" rel="noopener noreferrer" className="no-underline" title={`Search the web for genus ${taxon.genus}`}>
-                        <TaxChip rank="genus" label={taxon.genus} />
-                      </a>
-                    </>
+                    <a href={googleSearchUrl(taxon.genus, 'plant genus')} target="_blank" rel="noopener noreferrer" className="italic text-fg-1 no-underline hover:text-accent" title={`Search the web for genus ${taxon.genus}`}>
+                      {taxon.genus}
+                    </a>
                   )}
                 </div>
               )}
@@ -454,6 +491,7 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                     <PlantRow
                       key={`${r.species}-${i}`}
                       r={r}
+                      onHover={on => setActiveBox(on ? r.detection_id : null)}
                       onSimilar={bboxCount > 0 && r.detection_id != null ? () => findSimilar(r.detection_id!) : undefined}
                     />
                   ))}
@@ -465,7 +503,7 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                 </button>
               )}
               {bboxCount > 0 && boxMode !== 'off' && (data.detections?.length ?? 0) > 0 && (
-                <p className="mt-2 mb-0 text-[11px] text-fg-2">Tip: click a box on the photo to find that plant in other photos.</p>
+                <p className="mt-2.5 mb-0 text-[12.5px] text-fg-2">Click a box on the photo to find that plant in other photos.</p>
               )}
             </Section>
 
@@ -491,9 +529,6 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                       className="group relative overflow-hidden rounded-md bg-bg-0 p-0"
                     >
                       <img src={thumbUrl(n.asset_id)} alt="" loading="lazy" className="aspect-square w-full object-cover transition-transform group-hover:scale-[1.03]" />
-                      <span className="absolute right-0.5 bottom-0.5 rounded bg-black/60 px-1 text-[9.5px] tabular-nums text-white/90">
-                        {Math.round(n.similarity * 100)}%
-                      </span>
                     </button>
                   ))}
                 </div>
@@ -531,7 +566,7 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                 {data.captured_at && (
                   <>
                     <dt className="text-fg-2">Taken</dt>
-                    <dd className="m-0 text-fg">{new Date(data.captured_at).toLocaleString()}</dd>
+                    <dd className="m-0 text-fg">{new Date(data.captured_at).toLocaleString('en-US')}</dd>
                   </>
                 )}
                 {plantaeScore != null && (

@@ -16,16 +16,16 @@ interface Props {
   onApply?: () => void;
 }
 
-function Icon({ d }: { d: string }) {
+function Icon({ d, className = '' }: { d: string; className?: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="14" height="14" className={`shrink-0 ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={d} />
     </svg>
   );
 }
 
 const btn =
-  'flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-fg-1 hover:bg-bg-2 hover:text-fg disabled:opacity-40';
+  'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 sm:px-3 text-[12.5px] text-fg-1 hover:bg-bg-2 hover:text-fg disabled:opacity-40';
 
 // Floating pill at the bottom of the viewport while photos are selected:
 // plant / not-a-plant overrides (the common triage), and — in BotaniSense
@@ -59,7 +59,7 @@ export function SelectionActionBar({ onApply }: Props) {
     <div
       role="region"
       aria-label={`${n} photo${n === 1 ? '' : 's'} selected`}
-      className="fixed bottom-5 left-1/2 z-40 flex max-w-[96vw] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full border border-line2 bg-bg-1/95 py-1 pr-1.5 pl-1 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur"
+      className="fixed bottom-[calc(1.25rem+var(--nav-h))] left-1/2 z-40 flex max-w-[96vw] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full border border-line2 bg-bg-1/95 py-1 pr-1.5 pl-1 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur"
     >
       <button
         type="button"
@@ -71,18 +71,18 @@ export function SelectionActionBar({ onApply }: Props) {
         <Icon d="M18 6 6 18M6 6l12 12" />
       </button>
       <span className="shrink-0 pr-2 text-[13px] text-fg">
-        <strong className="tabular-nums">{n}</strong> selected
+        <strong className="tabular-nums">{n}</strong><span className="hidden sm:inline"> selected</span>
       </span>
       <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line2" />
       <button type="button" disabled={busy} className={btn} onClick={() => apply(1, 'Marked as plant')} title="Always count these as plants (included in Plantae albums)">
-        <Icon d="M20 6 9 17l-5-5" />
+        <Icon className="hidden sm:block" d="M20 6 9 17l-5-5" />
         Plant
       </button>
       <button type="button" disabled={busy} className={btn} onClick={() => apply(0, 'Marked as non-plant')} title="Never count these as plants (excluded from Plantae albums)">
-        <Icon d="M4.9 4.9l14.2 14.2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" />
+        <Icon className="hidden sm:block" d="M4.9 4.9l14.2 14.2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z" />
         Not a plant
       </button>
-      <button type="button" disabled={busy} className={btn} onClick={() => apply(null, 'Cleared plant override')} title="Remove a manual plant / not-a-plant mark">
+      <button type="button" disabled={busy} className={`${btn} hidden sm:flex`} onClick={() => apply(null, 'Cleared plant override')} title="Remove a manual plant / not-a-plant mark">
         <Icon d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" />
         Reset
       </button>

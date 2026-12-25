@@ -60,7 +60,7 @@ function PeopleFilterChips({
           role="radio"
           aria-checked={value === opt.value}
           onClick={() => onChange(opt.value)}
-          className={`flex-1 py-1.5 text-[10px] font-medium rounded-md transition-all ${
+          className={`flex-1 py-1.5 text-[12.5px] font-medium rounded-md transition-all ${
             value === opt.value ? 'bg-bg-1 text-fg' : 'text-fg-1 hover:text-fg-0'
           }`}
         >
@@ -423,7 +423,7 @@ const [defaultsOpen, setDefaultsOpen] = useState(true);
   // running (to avoid double-clicks). Loading-state is shown inline
   // below each button so the user sees progress.
 
-  const buttonCls = 'px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345] hover:border-accent disabled:opacity-50';
+  const buttonCls = 'px-4 py-2.5 rounded-full border border-line2 bg-transparent text-fg text-[14px] hover:bg-bg-2 hover:border-accent disabled:opacity-50';
 
   return (
     <section className="run-card flex flex-col gap-3 w-full" aria-label="Sync to Immich">
@@ -454,13 +454,13 @@ const [defaultsOpen, setDefaultsOpen] = useState(true);
       <ConnectionRow />
 
       {seeded && (
-        <p className="text-[0.72rem] text-fg-2 m-0">
+        <p className="text-[12.5px] text-fg-2 m-0">
           Defaults initialised from environment — edit below or just go.
         </p>
       )}
 
       {defaultsOpen && (
-        <div className="flex flex-col gap-2 border-t border-[#222] pt-3">
+        <div className="flex flex-col gap-2 border-t border-line pt-3">
           {/* Render the panel even before the server returns the
               defaults — placeholder values are overwritten by the
               useEffect on `stored` once it lands. Gating on `draft`
@@ -485,7 +485,7 @@ const [defaultsOpen, setDefaultsOpen] = useState(true);
           <div className="flex gap-2 items-center">
             <button
               type="button"
-              className="px-2.5 py-1 rounded bg-accent-dark border border-accent text-white text-sm hover:bg-accent-hover disabled:opacity-50"
+              className="px-4 py-1.5 rounded-full bg-accent-dark text-white text-[13.5px] hover:bg-accent-hover disabled:opacity-50"
               onClick={saveDefaults}
               disabled={!defaultsDirty || savingDefaults}
             >
@@ -494,7 +494,7 @@ const [defaultsOpen, setDefaultsOpen] = useState(true);
             {defaultsDirty && (
               <button
                 type="button"
-                className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]"
+                className="px-4 py-1.5 rounded-full border border-line2 bg-transparent text-fg text-[13.5px] hover:bg-bg-2"
                 onClick={() => { setDraft(stored); setDefaultsDirty(false); }}
               >
                 Discard
@@ -591,10 +591,10 @@ function SlotRow({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-fg">{label}</span>
+        <span className="text-[14px] font-medium text-fg">{label}</span>
         {showScore && score != null && onScore && (
           <label className="inline-flex items-center gap-1.5">
-            <span className="text-[10px] text-fg-1">score ≥</span>
+            <span className="text-[12.5px] text-fg-1">score ≥</span>
             <input
               type="number"
               className="w-12 bg-bg-2 border border-line2 rounded text-center text-xs py-0.5 text-fg focus:outline-none focus:border-accent font-mono"
@@ -617,14 +617,14 @@ function SlotRow({
 function ActionProgress({ label, slot }: { label: string; slot: ActionSlot }) {
   if (slot.status === 'idle') return null;
   return (
-    <div className="text-[0.8rem] flex flex-col gap-1 border-t border-[#1f1f1f] pt-2">
+    <div className="text-[0.8rem] flex flex-col gap-1 border-t border-line pt-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-fg-1">{label}</span>
         {slot.status === 'running' && (
           <span className="font-mono">{slot.added.toLocaleString()} / {slot.total.toLocaleString()}</span>
         )}
         {slot.status === 'done' && slot.albumUrl && (
-          <a href={slot.albumUrl} target="_blank" rel="noopener noreferrer" className="text-[#7ad] hover:underline">
+          <a href={slot.albumUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
             album {slot.albumId?.slice(0, 8)}…
           </a>
         )}
@@ -730,14 +730,14 @@ function ConfirmModal(props: {
         <footer className="flex gap-2 mt-2 justify-end">
           <button
             type="button"
-            className="px-2.5 py-1 rounded border border-[#456] bg-transparent text-fg text-sm hover:bg-[#345]"
+            className="px-4 py-1.5 rounded-full border border-line2 bg-transparent text-fg text-[13.5px] hover:bg-bg-2"
             onClick={onClose}
           >
             Cancel
           </button>
           <button
             type="button"
-            className="px-2.5 py-1 rounded bg-accent-dark border border-accent text-white text-sm hover:bg-accent-hover"
+            className="px-4 py-1.5 rounded-full bg-accent-dark text-white text-[13.5px] hover:bg-accent-hover"
             onClick={onConfirm}
             disabled={isRemove ? syncedClusterCount == null : previewing}
           >
@@ -758,7 +758,7 @@ export function ConnectionRow() {
   const config = useConfig();
   if (!config?.base_url) return null;
   return (
-    <div className="flex items-center gap-2 flex-wrap text-[0.72rem] text-fg-2">
+    <div className="flex items-center gap-2 flex-wrap text-[12.5px] text-fg-2">
       <span aria-hidden="true" className="text-green-400">●</span>
       <span className="font-mono">
         {config.base_url}

@@ -44,7 +44,6 @@ export function LegendBar() {
           <DatabaseIcon />
           Data tools
         </h3>
-        <span className="run-card-tag">Local DB</span>
       </header>
 
       {/* Inline KNN status — lives here (not as a top-of-page banner)
@@ -52,6 +51,38 @@ export function LegendBar() {
       <KnnAlert refreshKey={knnRefresh} />
 
       <div className="data-tool-grid">
+        <button
+          className="data-tool-btn"
+          onClick={() => setBackfillOpen(true)}
+          title="Pull EXIF capture time + GPS from Immich for every asset that doesn't have it yet. ~30s for 17k assets."
+        >
+          <ClockIcon />
+          Read dates and GPS
+        </button>
+        <button
+          className="data-tool-btn"
+          onClick={handleDetectPeople}
+          title="Run YOLO over every asset where has_person is unknown. No BioCLIP — fast relative to a full pipeline run. ~70 min for ~19k photos."
+        >
+          <UsersIcon />
+          Find photos with people
+        </button>
+        <button
+          className="data-tool-btn data-tool-btn-danger sm:col-span-2"
+          onClick={handlePurgeMissing}
+          title="Scan Immich for assets missing from the server, then delete them from the local DB after confirmation."
+        >
+          <TrashIcon />
+          Remove photos deleted in Immich
+        </button>
+      </div>
+
+      <details className="mt-4 text-[13px] text-fg-1">
+        <summary className="cursor-pointer hover:text-fg">Debugging: nearest-neighbour index (KNN)</summary>
+        <p className="mt-2 mb-3 leading-relaxed">
+          Less accurate than the normal names and needs a lot of memory. Only useful for looking into the embeddings.
+        </p>
+        <div className="data-tool-grid">
         <button
           className="data-tool-btn"
           onClick={() => setKnnOpen(true)}
@@ -62,37 +93,14 @@ export function LegendBar() {
         </button>
         <button
           className="data-tool-btn"
-          onClick={() => setBackfillOpen(true)}
-          title="Pull EXIF capture time + GPS from Immich for every asset that doesn't have it yet. ~30s for 17k assets."
-        >
-          <ClockIcon />
-          Backfill EXIF
-        </button>
-        <button
-          className="data-tool-btn"
           onClick={handleReclassifyVisible}
           title="Queue KNN reclassification for every asset currently visible in the browse grid. Debugging only — KNN is expected to be less accurate than the zero-shot predictions here."
         >
           <ActivityIcon />
           Reclassify with KNN
         </button>
-        <button
-          className="data-tool-btn"
-          onClick={handleDetectPeople}
-          title="Run YOLO over every asset where has_person is unknown. No BioCLIP — fast relative to a full pipeline run. ~70 min for ~19k photos."
-        >
-          <UsersIcon />
-          Detect people
-        </button>
-        <button
-          className="data-tool-btn data-tool-btn-danger sm:col-span-2"
-          onClick={handlePurgeMissing}
-          title="Scan Immich for assets missing from the server, then delete them from the local DB after confirmation."
-        >
-          <TrashIcon />
-          Purge assets deleted in Immich
-        </button>
-      </div>
+        </div>
+      </details>
 
       <KnnBuildModal
         open={knnOpen}
@@ -118,7 +126,7 @@ function DatabaseIcon() {
 
 function BrainIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-pink-400 shrink-0" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-1 shrink-0" aria-hidden="true">
       <path d="M12 5a3 3 0 1 0-5.997.142 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 0 0 12 18Z" />
       <path d="M12 5a3 3 0 1 1 5.997.142 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 0 1 12 18Z" />
       <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" />
@@ -130,7 +138,7 @@ function BrainIcon() {
 
 function ClockIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-blue-400 shrink-0" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-1 shrink-0" aria-hidden="true">
       <circle cx="12" cy="12" r="10" />
       <polyline points="12 6 12 12 16 14" />
     </svg>
@@ -139,7 +147,7 @@ function ClockIcon() {
 
 function ActivityIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-400 shrink-0" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-1 shrink-0" aria-hidden="true">
       <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
     </svg>
   );
@@ -147,7 +155,7 @@ function ActivityIcon() {
 
 function UsersIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-purple-400 shrink-0" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-1 shrink-0" aria-hidden="true">
       <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
       <circle cx="9" cy="7" r="4" />
       <path d="M22 21v-2a4 4 0 0 0-3-3.87" />

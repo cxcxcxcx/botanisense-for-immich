@@ -175,7 +175,7 @@ scripts/macos/install_launchd.sh --uninstall   # stop + remove
 
 The **Map** tab (`#map`) needs GPS coordinates on the assets. The
 pipeline stores them at ingest; for libraries indexed before that
-feature existed, run **Backfill EXIF** on the Run page once. The
+feature existed, run **Read dates and GPS** on the Run page once. The
 grouping is server-side (`map_clusters.py`, `/api/map/clusters`) and
 deliberately ignores time: photos join the nearest place centroid
 within the radius, so a balcony or park revisited over years is one

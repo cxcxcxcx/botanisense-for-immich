@@ -72,6 +72,8 @@ export interface Filters {
   place_id?: string | undefined;
   place_granularity?: 'fine' | 'wide' | 'region' | undefined;
   place_min_photos?: number | undefined;
+  /** 'exclude' when the map was hiding estimated positions. */
+  place_guessed?: 'exclude' | undefined;
 }
 
 export interface ModalState {
@@ -122,10 +124,6 @@ export interface AppState {
   filters: Filters;
   modal: ModalState;
   job: JobPanelState;
-  // When a filter is active, FilterCards collapses by default behind a
-  // single active-bar. ClusterAlbumBar reads this so it doesn't
-  // duplicate the cluster identity shown in that bar.
-  filtersCollapsed: boolean;
   // Sync-to-IMMICH defaults, persisted on the server (album_meta key
   // "sync_defaults"). Loaded on Run-page mount; mutated by the
   // ImmichSync component's "Save defaults" button. Per-action
@@ -151,8 +149,9 @@ export interface AppState {
 export type Action =
   | { type: 'SET_FILTERS'; patch: Partial<Filters> }
   | { type: 'OPEN_MODAL'; assetId: string; siblings?: string[] }
+  /** The list behind the open viewer grew (more of the grid loaded). */
+  | { type: 'SET_SIBLINGS'; siblings: string[] }
   | { type: 'CLOSE_MODAL' }
-  | { type: 'SET_FILTERS_COLLAPSED'; collapsed: boolean }
   | { type: 'OPEN_JOB'; kind: Exclude<JobKind, 'idle'>; payload: { kingdom?: string } }
   | { type: 'JOB_PREVIEW_OK'; total: number; sample?: PurgeMissingSample[] }
   | { type: 'JOB_PREVIEW_ERR'; errorMsg: string }
@@ -193,7 +192,6 @@ const INITIAL: AppState = {
   filters: DEFAULT_FILTERS,
   modal: { open: false, kind: null, assetId: null, siblings: null },
   job: defaultJob(),
-  filtersCollapsed: false,
   syncDefaults: null,
   config: null,
   connectionModalOpen: false,
@@ -236,10 +234,10 @@ function reducer(state: AppState, action: Action): AppState {
       const siblings = action.siblings ?? (prev?.includes(action.assetId) ? prev : null);
       return { ...state, modal: { open: true, kind: 'asset', assetId: action.assetId, siblings } };
     }
+    case 'SET_SIBLINGS':
+      return state.modal.open ? { ...state, modal: { ...state.modal, siblings: action.siblings } } : state;
     case 'CLOSE_MODAL':
       return { ...state, modal: { open: false, kind: null, assetId: null, siblings: null } };
-    case 'SET_FILTERS_COLLAPSED':
-      return { ...state, filtersCollapsed: action.collapsed };
     case 'OPEN_JOB':
       return {
         ...state,

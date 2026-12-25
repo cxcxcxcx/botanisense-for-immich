@@ -58,31 +58,5 @@ export function KnnAlert({ refreshKey = 0 }: { refreshKey?: number }) {
     );
   }
 
-  if (data.index_built) return null;
-
-  return (
-    <div className="knn-note">
-      <svg className="knn-note-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="10" />
-        <line x1="12" y1="16" x2="12" y2="12" />
-        <line x1="12" y1="8" x2="12.01" y2="8" />
-      </svg>
-      <div>
-        <h4 className="knn-note-title">KNN reclassification: not set up</h4>
-        <p className="knn-note-body">
-          Predictions are zero-shot — and in the current setup that is
-          the more accurate path, so KNN is <strong>not
-          recommended</strong>. The reference index is kept for
-          debugging / understanding the embeddings only: it performs
-          worse than zero-shot here and is very memory-hungry. The
-          build button below exists for that; you can safely ignore it.
-        </p>
-        {data.inventory_dir && (
-          <p className="knn-note-body text-[10px] text-fg-1 mt-1">
-            Looks for an index at: <code className="font-mono">{data.inventory_dir}</code>
-          </p>
-        )}
-      </div>
-    </div>
-  );
+  return null;
 }

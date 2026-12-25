@@ -102,12 +102,12 @@ export function RelatedClusters() {
 
   return (
     <ClusterChipStrip
-      label="Related"
+      label="Looks similar"
       loading={loading}
       chips={loading ? [] : related.map(c => ({
         key: String(c.cluster_id),
-        label: c.name || `cluster #${c.cluster_id}`,
-        meta: `${c.n.toLocaleString()} · ${(c.similarity * 100).toFixed(0)}%`,
+        label: c.name === 'Mixed' ? 'Not named yet' : c.name || `Group ${c.cluster_id}`,
+        meta: `${c.n.toLocaleString()} photos`,
         title: `${c.name || `cluster #${c.cluster_id}`} · ${c.n.toLocaleString()} photos · similarity ${(c.similarity * 100).toFixed(0)}%`,
         assetId: c.sample_asset_id,
         onClick: () => setFilters({ cluster_id: c.cluster_id, page: 0 }),
@@ -148,8 +148,7 @@ export function GroupMembersStrip({ group }: { group: ClusterGroup | null }) {
   );
 }
 
-// Thumb with the same imgError fallback pattern as FilterCards'
-// ClusterCardOverlay — Immich thumbs can 404 for purged assets and a
+// Falls back to a letter: Immich thumbs can 404 for purged assets and a
 // broken <img> icon inside a tiny pill looks worse than a letter.
 function ChipThumb({ assetId, fallback }: { assetId: string | null; fallback: string }) {
   const [imgError, setImgError] = useState(false);

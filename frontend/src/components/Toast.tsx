@@ -62,6 +62,9 @@ function toastHostElement(): HTMLElement {
   return top ?? document.body;
 }
 
+// Spelled out so Tailwind keeps the rules.
+const KIND_CLS = { success: 'toast-success', error: 'toast-error', info: 'toast-info' } as const;
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, dispatch] = useReducer(reducer, [] as Toast[]);
   const [toastHost, setToastHost] = useState<HTMLElement>(() =>
@@ -99,7 +102,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const stack = (
     <div className="toast-stack" role="status" aria-live="polite">
       {items.map(t => (
-        <div key={t.id} className={`toast-${t.kind} flex items-center gap-3`}>
+        <div key={t.id} className={`${KIND_CLS[t.kind]} flex items-center gap-3`}>
           <span className="flex-1">{t.message}</span>
           {t.action && (
             <button
@@ -116,7 +119,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <button
             type="button"
             aria-label="Dismiss"
-            className="text-fg-1 hover:text-fg leading-none text-base"
+            className="leading-none text-base opacity-60 hover:opacity-100"
             onClick={() => expire(t.id)}
           >
             ×

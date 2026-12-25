@@ -9,6 +9,24 @@
      - one @layer utilities for the few non-obvious helpers
 */
 
+/* Playfair Display (OFL, assets/fonts/PLAYFAIR-OFL.txt): the BotaniSense
+   app's title face. Bundled, so a self-hosted instance makes no font
+   requests to the internet. */
+@font-face {
+  font-family: 'Playfair Display';
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+  src: url('../assets/fonts/playfair-display-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Playfair Display';
+  font-weight: 400 900;
+  font-style: italic;
+  font-display: swap;
+  src: url('../assets/fonts/playfair-display-latin-wght-italic.woff2') format('woff2');
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -20,25 +38,25 @@
    `[data-theme='light']` overrides. Every named token in
    tailwind.config.js has a corresponding `--c-*` here. */
 :root {
-  --c-bg:        17  17  17;     /* bg-bg   — page background */
-  --c-bg-0:      10  10  10;     /* bg-bg-0 — deepest panel */
-  --c-bg-1:      20  24  29;     /* bg-bg-1 — card surface */
-  --c-bg-2:      26  26  26;     /* bg-bg-2 — input/chip surface */
-  --c-fg:       238 238 238;     /* fg   — primary text */
-  --c-fg-0:     170 170 170;     /* fg-0 — emphasised secondary */
-  --c-fg-1:     136 136 136;     /* fg-1 — muted body */
-  --c-fg-2:     119 119 119;     /* fg-2 — captions */
-  --c-fg-3:      68  68  68;     /* fg-3 — disabled / hint */
-  --c-line:      34  34  34;     /* line   — hairline borders */
-  --c-line2:     42  42  42;     /* line2  — emphasised borders */
-  --c-accent:    92 192 120;     /* accent — green CTA */
-  --c-accent-hover:  111 208 137;
-  --c-accent-dark:    44 138  74;
+  --c-bg: 13 18 16;     /* bg-bg   — page background */
+  --c-bg-0: 8 11 10;     /* bg-bg-0 — deepest panel */
+  --c-bg-1: 20 27 24;     /* bg-bg-1 — card surface */
+  --c-bg-2: 30 39 35;     /* bg-bg-2 — input/chip surface */
+  --c-fg: 238 242 238;     /* fg   — primary text */
+  --c-fg-0: 196 206 199;     /* fg-0 — emphasised secondary */
+  --c-fg-1: 153 166 158;     /* fg-1 — muted body */
+  --c-fg-2: 124 137 129;     /* fg-2 — captions */
+  --c-fg-3: 76 87 81;     /* fg-3 — disabled / hint */
+  --c-line: 31 40 36;     /* line   — hairline borders */
+  --c-line2: 47 59 53;     /* line2  — emphasised borders */
+  --c-accent: 116 203 143;     /* accent — green CTA */
+  --c-accent-hover: 52 148 90;
+  --c-accent-dark: 39 126 74;
   --c-plantae-green:  26  58  26;
   --c-plantae-yellow: 58  58  26;
   --c-plantae-red:    58  26  26;
   --c-score-green:    44 138  74;
-  --c-score-red:     163  51  85;  /* hex shorthand 'a35' */
+  --c-score-red:     240 128 128;
   --c-stage-search:  74 158 255;
   --c-stage-species: 80 200 120;
   --c-stage-cluster: 245 166  35;
@@ -47,20 +65,20 @@
   --c-stage-bbox:     26 188 156;
 }
 [data-theme='light'] {
-  --c-bg:       250 250 250;
-  --c-bg-0:     245 245 245;
-  --c-bg-1:     255 255 255;
-  --c-bg-2:     243 244 246;     /* gray-100 */
-  --c-fg:        31  41  55;     /* gray-800 */
-  --c-fg-0:      17  24  39;     /* gray-900 */
-  --c-fg-1:      75  85  99;     /* gray-600 */
-  --c-fg-2:     107 114 128;     /* gray-500 */
-  --c-fg-3:     156 163 175;     /* gray-400 */
-  --c-line:     229 231 235;     /* gray-200 */
-  --c-line2:    209 213 219;     /* gray-300 */
-  --c-accent:    37  99 235;     /* blue-600 */
-  --c-accent-hover:  59 130 246; /* blue-500 */
-  --c-accent-dark:   29  78 216; /* blue-700 */
+  --c-bg: 248 250 247;
+  --c-bg-0: 238 242 237;
+  --c-bg-1: 255 255 255;
+  --c-bg-2: 237 242 237;     
+  --c-fg: 20 34 27;     
+  --c-fg-0: 44 60 51;     
+  --c-fg-1: 80 96 87;     
+  --c-fg-2: 102 117 108;     
+  --c-fg-3: 158 170 163;     
+  --c-line: 225 231 226;     
+  --c-line2: 205 214 207;     
+  --c-accent: 26 107 67;     
+  --c-accent-hover: 19 86 53; 
+  --c-accent-dark: 26 107 67; 
   --c-plantae-green: 220 252 231; /* green-100 */
   --c-plantae-yellow:254 249 195; /* yellow-100 */
   --c-plantae-red:   254 226 226; /* red-100 */
@@ -77,7 +95,9 @@
 /* Base layer — body background + sane defaults for plain HTML
    elements the React tree renders (modal <dialog>, etc). */
 @layer base {
-  body { @apply bg-bg text-fg font-sans; }
+  body { @apply bg-bg text-fg font-sans; -webkit-font-smoothing: antialiased; }
+  :root { --nav-h: 0px; }
+  @media (max-width: 639px) { :root { --nav-h: calc(56px + env(safe-area-inset-bottom, 0px)); } }
   dialog::backdrop { background: rgba(0,0,0,0.7); }
   dialog > article > header > button.close,
   dialog > article > header :is(a,button)[rel=prev] {
@@ -129,19 +149,15 @@
   /* Plantae kingdom badge variants. Green/yellow/red match the
      per-image confidence tier (green >= PLANTAE_GREEN, yellow >=
      PLANTAE_YELLOW, red below). */
-  .plantae-green  { @apply bg-plantae-green text-green-300; }
-  .plantae-yellow { @apply bg-plantae-yellow text-yellow-300; }
-  .plantae-red    { @apply bg-plantae-red text-red-300; }
 
   /* Toast variants. The stack owns positioning; native <dialog>
      top layer is handled by making the stack a manual popover. */
-  .toast-success { @apply px-5 py-3 rounded-md shadow-lg bg-emerald-900 text-emerald-100; }
-  .toast-error   { @apply px-5 py-3 rounded-md shadow-lg bg-red-900 text-red-200; }
-  .toast-info    { @apply px-5 py-3 rounded-md shadow-lg bg-indigo-950 text-indigo-200; }
 
+  .toast-success, .toast-info { @apply px-5 py-3 rounded-xl text-[14px] shadow-[0_10px_30px_rgba(0,0,0,0.35)] bg-fg text-bg; }
+  .toast-error { @apply px-5 py-3 rounded-xl text-[14px] shadow-[0_10px_30px_rgba(0,0,0,0.35)] bg-red-800 text-white; }
   .toast-stack {
     position: fixed;
-    inset: auto auto 1.5rem 50%;
+    inset: auto auto calc(1.5rem + var(--nav-h, 0px)) 50%;
     transform: translateX(-50%);
     margin: 0;
     padding: 0;
@@ -163,36 +179,11 @@
   /* Rank chips — deeper tints + brighter text on dark, pastel tints
      + deeper text on light. Otherwise the bright pastel text
      (e.g. #c9b6ff) disappears on the light tint. */
-  .rank-kingdom { @apply font-mono px-2 rounded whitespace-nowrap tracking-wide bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-semibold lowercase; }
-  .rank-family  { @apply font-mono px-2 rounded whitespace-nowrap tracking-wide bg-sky-500/15 text-sky-300 border border-sky-500/30; }
-  .rank-genus   { @apply font-mono px-2 rounded whitespace-nowrap tracking-wide bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 italic; }
-  .rank-species { @apply font-mono px-2 rounded whitespace-nowrap tracking-wide bg-amber-500/15 text-amber-200 border border-amber-500/30 italic; }
-  .rank-sep     { @apply text-fg-2 font-mono text-xs select-none; }
-  [data-theme='light'] .rank-kingdom { @apply text-indigo-700; }
-  [data-theme='light'] .rank-family  { @apply text-sky-700; }
-  [data-theme='light'] .rank-genus   { @apply text-emerald-700; }
-  [data-theme='light'] .rank-species { @apply text-amber-700; }
-
-  /* Asset-detail taxonomy breadcrumb chips (TaxChip). The tinted
-     background reads fine in both themes; only the text shade flips —
-     pastel on dark, deep tone on light — otherwise e.g. text-indigo-300
-     is invisible on the pale light-mode tint. */
-  .tax-chip-kingdom { @apply bg-indigo-500/10 text-indigo-300; }
-  .tax-chip-family  { @apply bg-blue-500/10 text-blue-300; }
-  .tax-chip-genus   { @apply bg-green-500/10 text-green-400; }
-  [data-theme='light'] .tax-chip-kingdom { @apply text-indigo-700; }
-  [data-theme='light'] .tax-chip-family  { @apply text-blue-700; }
-  [data-theme='light'] .tax-chip-genus   { @apply text-green-700; }
 
   /* "Plants in this image" card + its green text. Dark theme: deep
      green surface, pastel green text. Light theme: pale green wash,
      deep green text. */
-  .plants-card  { @apply bg-green-500/10 border border-green-600/25 rounded-xl; }
-  .plants-title { @apply text-green-300; }
-  .plants-count { @apply text-green-300/60; }
   .plants-score { @apply text-green-400; }
-  [data-theme='light'] .plants-title { @apply text-green-800; }
-  [data-theme='light'] .plants-count { @apply text-green-700/70; }
   [data-theme='light'] .plants-score { @apply text-green-700; }
 
   /* Confidence figure / section-heading green used across the asset
@@ -204,11 +195,11 @@
   /* Pipeline status badge (StatusPanel). Distinct colors so the
      running / done / stopped / error states are immediately visible
      without depending on the (often-empty) stage label. */
-  .status-idle     { @apply px-2 py-0.5 rounded font-mono bg-bg-2 text-fg-1 border border-line2; }
-  .status-running  { @apply px-2 py-0.5 rounded font-mono bg-emerald-900/40 text-emerald-300 border border-emerald-800; }
-  .status-done     { @apply px-2 py-0.5 rounded font-mono bg-sky-900/40 text-sky-300 border border-sky-800; }
-  .status-stopped  { @apply px-2 py-0.5 rounded font-mono bg-amber-900/40 text-amber-300 border border-amber-800; }
-  .status-error    { @apply px-2 py-0.5 rounded font-mono bg-red-900/40 text-red-300 border border-red-800; }
+  .status-idle     { @apply px-2.5 py-0.5 rounded-full text-[12.5px] bg-bg-2 text-fg-1 border border-line2; }
+  .status-running  { @apply px-2.5 py-0.5 rounded-full text-[12.5px] bg-emerald-900/40 text-emerald-300 border border-emerald-800; }
+  .status-done     { @apply px-2.5 py-0.5 rounded-full text-[12.5px] bg-sky-900/40 text-sky-300 border border-sky-800; }
+  .status-stopped  { @apply px-2.5 py-0.5 rounded-full text-[12.5px] bg-amber-900/40 text-amber-300 border border-amber-800; }
+  .status-error    { @apply px-2.5 py-0.5 rounded-full text-[12.5px] bg-red-900/40 text-red-300 border border-red-800; }
   /* The *-300-pastel-on-*-900/40 pairs are tuned for the dark
      surface; over the light page they read as white text on nothing.
      Swap to dark-text-on-tinted, same hue family, per state. */
@@ -224,7 +215,7 @@
   .job-error { @apply text-red-300; }
   [data-theme='light'] .job-error { @apply text-red-700; }
 
-  /* Chip group — used by the filter bar (Toolbar + FilterCards) and
+  /* Chip group — used by the filter bar (FilterModal) and
      the header tab strip. Base + active variant; the inactive state
      is just the base with hover utilities applied inline. Rounded-full
      so chips read as a segmented control rather than a stack of
@@ -233,16 +224,11 @@
      only would be invisible. */
   .chip          { @apply inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-line2 bg-transparent text-fg-0 text-[0.85rem] leading-none cursor-pointer hover:text-fg hover:border-accent transition-colors; }
   .chip-count    { @apply text-[0.75rem] tabular-nums opacity-60; }
-  .chip-active   { @apply bg-accent border-accent text-bg font-medium hover:text-bg hover:border-accent; }
 
   /* Filter row layout — one row per facet in the filter bar.
      Stacks label above chip group on mobile, side-by-side on `sm:`.
      The label is a small uppercase tracked-out caption so it reads
      as a section header, not a form label. */
-  .filter-row        { @apply flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3; }
-  .filter-row-label  { @apply text-fg-1 text-[0.7rem] uppercase tracking-wider sm:w-20 sm:shrink-0; }
-  .filter-row-chips  { @apply flex flex-wrap items-center gap-1.5; }
-  .filter-row-tail   { @apply ml-auto flex items-center gap-3; }
 
   /* Tier dot — small 4×4 rounded swatch that mirrors the Plantae tier
      colours (green ≥0.60, yellow 0.35–0.60, red <0.35). Used both as
@@ -253,130 +239,93 @@
   .tier-dot-yellow { @apply bg-[#e8c45c]; }
   .tier-dot-red    { @apply bg-[#a35]; }
 
-  /* Search input — sits inside FilterCards, full-width with a 🔍 prefix
-     icon rendered inline (no font icon). */
-  .search-input   { @apply w-full bg-bg-2 text-fg border border-line2 rounded-md px-2.5 py-2 text-[0.85rem] placeholder:text-fg-2 focus:outline-none focus:border-accent; }
-
-  /* Context bar — the cluster/taxon bar that sits between the filter
-     row and the photo grid. Holds the back link, current filter
-     label + count, and the sort dropdown. */
-  .context-bar    { @apply flex flex-wrap items-center gap-x-4 gap-y-2 p-3 rounded-lg border border-line2 bg-bg-1; }
-  .context-back   { @apply bg-transparent text-accent border-0 p-0 cursor-pointer text-[0.9rem] hover:underline; }
-
-
-  /* Active-filter pill — appears at the top of the filter bar when a
-     cluster/taxon card is selected. Reads as "you've narrowed to X —
-     clear it here". */
-  .active-pill    { @apply flex items-center gap-2 px-3 py-1.5 rounded-md border border-accent/40 bg-accent/10 text-[0.85rem]; }
-
   /* Brand mark + wordmark — header identity. Two-line stacked lockup
      (BotaniSense / for Immich) with the app icon spanning both lines. */
   .brand-mark     { @apply w-[30px] h-[30px] shrink-0; }
-  .wordmark       { @apply text-fg font-semibold text-[0.95rem] sm:text-[1rem] leading-[1.15]; }
-  .wordmark-sub   { @apply text-fg-1 text-[0.62rem] sm:text-[0.68rem] uppercase tracking-wider leading-[1.15] mt-[1px]; }
-
-  /* Brand circle — wraps the fan-of-blades brand mark in the
-     emerald-cyan gradient ring from the mock. */
-  .brand-circle   { @apply p-1 bg-gradient-to-br from-emerald-400 to-cyan-500 rounded-lg shadow-sm; }
-
-  /* "FOR IMMICH" tag — small uppercase pill next to the wordmark. */
-  .brand-tag      { @apply text-[9px] font-bold text-fg-1 uppercase tracking-widest bg-bg-1 border border-line2 px-1 py-0.5 rounded ml-0.5; }
-
-  /* Tab button (icon + label) — used by the Browse/Run tab strip in
-     the header. Active = bg-bg-1 text-accent; inactive = text-fg-0. */
-  .tab-button          { @apply flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-[0.8rem] sm:text-xs font-medium transition-all; }
-  .tab-button-active   { @apply bg-bg-1 text-accent shadow-sm; }
-  .tab-button-inactive { @apply bg-transparent text-fg-1 hover:text-fg; }
+  .wordmark       { @apply font-display text-fg font-bold text-[1.05rem] leading-[1.1]; }
+  .wordmark-sub   { @apply text-fg-2 text-[0.68rem] leading-[1.15] mt-[1px]; }
 
   /* Sticky toolbar — sits at the top of the browse list. Two rows:
      search + filter-trigger on row 1, quick-bar (group + sort) on
      row 2. Sticky so it stays visible while the cluster grid scrolls.
      Tight mobile padding so the search + chips use the full width
      on a 375 px phone. */
-  .sticky-toolbar   { @apply sticky top-[var(--header-h,0px)] z-30 bg-bg/95 backdrop-blur-md border-b border-line; }
-  .sticky-toolbar-pad { @apply p-2 sm:p-3 pb-1.5 sm:pb-2 flex gap-2; }
+  .sticky-toolbar   { @apply sticky top-[var(--header-h,0px)] z-30 bg-bg/90 backdrop-blur-md; }
 
   /* Search pill — search input inside the sticky toolbar. Rounded-xl
      per the mock. */
-  .search-pill      { @apply relative flex-1; }
-  .search-pill-input { @apply w-full bg-bg-1/50 border border-line2 rounded-xl py-2 pl-9 pr-4 text-sm focus:outline-none focus:border-accent/50 transition-colors placeholder:text-fg-2; }
-  .search-pill-icon  { @apply absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-1; }
 
   /* Filter trigger button — the w-10 h-10 icon button next to the
      search pill. Shows a small emerald dot in the top-right corner
      when any filter is active. */
-  .filter-trigger       { @apply relative flex items-center justify-center w-10 h-10 bg-bg-1/50 border border-line2 rounded-xl text-fg-1 hover:text-fg hover:bg-bg-2 transition-colors shrink-0; }
-  .filter-trigger-dot   { @apply absolute top-2.5 right-2.5 w-1.5 h-1.5 bg-accent rounded-full shadow-[0_0_4px_rgba(92,192,120,0.5)]; }
+  .filter-trigger       { @apply relative flex items-center justify-center h-9 w-9 rounded-full text-fg-1 hover:text-fg hover:bg-bg-2 transition-colors shrink-0; }
+  .filter-trigger-dot   { @apply absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-accent rounded-full shadow-[0_0_4px_rgba(92,192,120,0.5)]; }
 
   /* Quick bar — row of segmented controls below the search. Group
      chips + Sort menu + vertical divider. Tight on mobile so the
      Group chips + Sort icon button fit a 375 px phone without
      horizontal scroll. */
-  .quick-bar        { @apply px-2 sm:px-3 pb-2 sm:pb-3 flex items-center gap-3 sm:gap-4 flex-wrap sm:flex-nowrap; }
-  .quick-bar-divider { @apply w-px h-4 bg-line shrink-0; }
-  .quick-bar-label  { @apply text-[10px] font-semibold text-fg-1 uppercase tracking-wider; }
-  .quick-bar-group  { @apply flex bg-bg-1/50 rounded-lg p-0.5 border border-line2; }
 
   /* Segmented chip — used inside .quick-bar-group. Matches the mock's
      compact segmented control: rounded-md, active = bg-bg-1 text-accent. */
-  .seg-chip          { @apply px-2.5 sm:px-3 py-1 rounded-md text-xs font-medium transition-colors; }
-  .seg-chip-active   { @apply bg-bg-1 text-accent; }
-  .seg-chip-inactive { @apply text-fg-1 hover:text-fg; }
 
   /* SortMenu — icon button + dropdown that replaces the Sort segmented
      control on narrow viewports. Hidden on sm+: where the segmented
      chips take over. */
-  .sort-menu-trigger { @apply inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-fg-1 hover:text-fg bg-bg-1/50 border border-line2 sm:hidden; }
-  .sort-menu-pop     { @apply absolute top-full right-0 mt-1 z-20 bg-bg-1 border border-line2 rounded-lg shadow-lg py-1 min-w-[160px]; }
-  .sort-menu-item          { @apply block w-full text-left px-3 py-1.5 text-xs text-fg-0 hover:bg-bg-2; }
-  .sort-menu-item-active   { @apply text-accent font-medium bg-bg-1/40; }
 
   /* Count line — sits between the quick bar and the cluster grid. */
-  .count-line        { @apply flex items-center justify-between mb-3 px-1 text-[10px] text-fg-1 uppercase tracking-widest font-semibold; }
 
   /* Cluster grid — wraps the level-1 cards. */
-  .cluster-grid      { @apply grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3; }
 
   /* Cluster card — aspect-square, rounded-xl, image fills card with
      gradient overlay. Bottom-left label + count. */
-  .cluster-card      { @apply relative aspect-square rounded-xl overflow-hidden cursor-pointer border border-line2 bg-bg-2 transition-colors hover:border-accent; }
   /* The scrim sits OVER a photograph, so it is always a dark gradient
      with light text — in BOTH themes. Using the theme `bg` token here
      made it flip to a white wash in light mode (looked bad over photos
      and gave dark-on-light text that vanished against the image). */
-  .cluster-card-overlay { @apply absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent pointer-events-none; }
-  .cluster-card-label  { @apply font-medium text-sm leading-tight truncate; }
-  .cluster-card-name   { @apply text-white italic; }
-  .cluster-card-count  { @apply text-[10px] text-white/70 mt-0.5; }
+
+  /* Segmented control (group by, tabs). */
+  .seg          { @apply inline-flex rounded-full bg-bg-2 p-[3px]; }
+  .seg-btn      { @apply rounded-full px-3 py-1 text-[12.5px] font-medium text-fg-1 transition-colors hover:text-fg; }
+  .seg-btn-on   { @apply bg-bg-1 text-fg shadow-sm; }
+  [data-theme='dark'] .seg-btn-on { @apply bg-fg/15; }
+
+  /* Page and section titles. */
+  .page-title    { @apply m-0 font-display font-semibold leading-[1.08] tracking-[-0.01em] text-fg; text-wrap: balance; }
+  .section-title { @apply m-0 font-display text-[1.45rem] font-semibold leading-tight text-fg sm:text-[1.7rem]; }
+
+  /* Photo scrim: text over a photograph is always light on dark, in both
+     themes, and only as tall as the text needs. */
+  .tile-scrim   { @apply pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 via-black/30 to-transparent; }
+
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
 
   /* Back-bar — sticky top bar on Level 2 (photo grid). Back button
      left, cluster/taxon name + count centered, sort dropdown right. */
   .back-bar          { @apply sticky top-[var(--header-h,0px)] z-30 bg-bg/90 backdrop-blur-md border-b border-line px-2 py-2 flex items-center justify-between gap-2; }
   .back-bar-back     { @apply flex items-center gap-1 px-2 py-1.5 rounded-lg text-fg-1 hover:bg-bg-1 hover:text-fg transition-colors; }
   .back-bar-title    { @apply text-center flex-1 min-w-0; }
-  .back-bar-name     { @apply text-sm font-semibold italic text-fg truncate; }
-  .back-bar-count    { @apply text-[10px] text-fg-1; }
+  .back-bar-name     { @apply m-0 font-display text-[17px] font-semibold leading-tight text-fg truncate; }
+  .back-bar-count    { @apply m-0 text-[11.5px] text-fg-1; }
 
   /* Related-clusters strip — sits directly under the back-bar on Level 2
      while a cluster filter is active. Horizontally scrollable pill row;
      each pill jumps to that cluster's photo grid (filters.cluster_id
      swap, no trip back through the card grid). */
-  .related-bar        { @apply border-b border-line bg-bg/90 px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto; }
-  .related-bar-label  { @apply shrink-0 text-[10px] uppercase tracking-wider text-fg-1 mr-0.5; }
-  .related-chip       { @apply shrink-0 flex items-center gap-1.5 pr-2.5 rounded-full border border-line bg-bg-1 hover:border-accent transition-colors text-left overflow-hidden; }
-  .related-chip-thumb { @apply w-8 h-8 rounded-full object-cover shrink-0 bg-bg-2; }
-  .related-chip-name  { @apply block max-w-[10rem] truncate text-[11px] font-medium leading-tight text-fg; }
-  .related-chip-meta  { @apply block text-[10px] leading-tight text-fg-1; }
+  .related-bar        { @apply px-3 sm:px-6 py-1 flex items-center gap-2 overflow-x-auto no-scrollbar; }
+  .related-bar-label  { @apply shrink-0 text-[12.5px] text-fg-1 mr-1; }
+  .related-chip       { @apply shrink-0 flex items-center gap-2.5 pr-4 rounded-full bg-bg-1 border border-line hover:border-accent transition-colors text-left overflow-hidden; }
+  .related-chip-thumb { @apply w-11 h-11 rounded-full object-cover shrink-0 bg-bg-2; }
+  .related-chip-name  { @apply block max-w-[11rem] truncate text-[13px] font-medium leading-tight text-fg; }
+  .related-chip-meta  { @apply block text-[11.5px] leading-tight text-fg-1; }
 
   /* Photo card — aspect-square, rounded-lg (sm+), only a confidence
      pill at the bottom-right corner. No species name, no tier
      swatch, no top badges. */
-  .photo-card          { @apply relative aspect-square bg-bg-2 sm:rounded-lg overflow-hidden cursor-pointer; }
-  .photo-card-image    { @apply w-full h-full object-cover; }
   /* Photo scrim over a thumbnail — always dark gradient + light text
      in BOTH themes. The species name inherits text colour, so without
      text-white it went dark-on-dark and was unreadable in light mode. */
-  .photo-card-overlay  { @apply absolute bottom-0 inset-x-0 p-2 bg-gradient-to-t from-black/90 to-transparent flex justify-end pointer-events-none text-white; }
 
   /* Skeleton placeholder for lazy-loaded <img> content. The Card and
      FilterCardOverlay render a div.shimmer under the real image until
@@ -395,10 +344,6 @@
     background-size: 800px 100%;
     animation: shimmer 1.4s infinite linear;
   }
-  .confidence-pill       { @apply text-[10px] font-bold px-1.5 py-0.5 rounded backdrop-blur-sm tabular-nums; }
-  .confidence-pill-green  { @apply bg-accent/20 text-accent; }
-  .confidence-pill-yellow { @apply bg-[#e8c45c]/20 text-[#e8c45c]; }
-  .confidence-pill-red    { @apply bg-[#a35]/30 text-[#d97878]; }
 
   /* Filter modal — bottom-sheet on mobile, centered card on sm+. */
   .filter-modal-overlay { @apply fixed inset-0 z-50 flex items-end sm:items-center justify-center; }
@@ -431,16 +376,15 @@
 
   /* Run page — outer container per the mock: max-w-3xl centered with
      vertical stack of cards. */
-  .run-section         { @apply max-w-3xl mx-auto p-4 space-y-4 pb-12; }
+  .run-section         { @apply grid items-start gap-5 lg:grid-cols-2; }
 
   /* Run-page card — bg-bg-1/50 + rounded-2xl + faint border per the
      mock. `sm:p-5` pads a bit more on wider viewports. */
-  .run-card            { @apply bg-bg-1/50 border border-line2/80 rounded-2xl p-4 sm:p-5; }
+  .run-card            { @apply bg-bg-1 border border-line rounded-2xl p-5 sm:p-6; }
   .run-card-header     { @apply flex items-center justify-between mb-4; }
-  .run-card-title      { @apply font-semibold text-base flex items-center gap-2 m-0; }
+  .run-card-title      { @apply font-display font-semibold text-[21px] flex items-center gap-2.5 m-0; }
   .run-card-icon       { @apply w-4 h-4 text-accent shrink-0; }
-  .run-card-tag        { @apply text-[9px] text-fg-1 uppercase tracking-widest border border-line2 px-1.5 py-0.5 rounded; }
-  .run-card-edit-btn   { @apply text-[10px] text-fg-1 hover:text-fg transition-colors uppercase font-semibold tracking-wider bg-bg-2 px-2 py-1 rounded border border-line2; }
+  .run-card-edit-btn   { @apply text-[13px] text-fg-1 hover:text-fg transition-colors rounded-full px-3 py-1.5 -mr-2 hover:bg-bg-2; }
 
   /* KNN status indicators, rendered inside the Data tools card
      (KnnAlert.tsx): red alert = built but unhealthy; amber note =
@@ -454,29 +398,23 @@
   .knn-alert-icon      { @apply w-4 h-4 text-red-500 shrink-0 mt-0.5; }
   .knn-alert-title     { @apply text-xs font-medium text-red-400 m-0; }
   .knn-alert-body      { @apply text-[10px] text-red-500/70 mt-0.5 m-0; }
-  .knn-note            { @apply bg-amber-500/5 border border-amber-500/20 rounded-xl p-3 flex items-start gap-3; }
-  .knn-note-icon       { @apply w-4 h-4 text-amber-400/80 shrink-0 mt-0.5; }
-  .knn-note-title      { @apply text-xs font-medium text-amber-300/90 m-0; }
-  .knn-note-body       { @apply text-[10px] text-fg-2 mt-0.5 m-0; }
 
   /* Run pipeline button — big emerald CTA per the mock. */
-  .run-pipeline-btn    { @apply w-full bg-accent hover:opacity-90 text-bg font-bold text-sm px-4 py-2.5 rounded-xl transition-all shadow-lg shadow-accent/10 flex items-center justify-center gap-2 disabled:opacity-50; }
+  .run-pipeline-btn    { @apply w-full bg-accent-dark hover:bg-accent-hover text-white font-medium text-[15px] px-4 py-3 rounded-full transition-colors flex items-center justify-center gap-2 disabled:opacity-50; }
 
   /* Pipeline progress block — sits under the Run button. */
-  .run-progress        { @apply mt-4 space-y-2 bg-bg-2/50 p-3 rounded-lg border border-line2/50; }
-  .run-progress-meta   { @apply flex justify-between text-[10px] font-mono text-fg-1; }
 
   /* Data tools buttons — 2-col grid per the mock, with icons. */
   .data-tool-grid      { @apply grid grid-cols-1 sm:grid-cols-2 gap-2; }
-  .data-tool-btn       { @apply flex items-center gap-2 bg-bg-2 border border-line2/80 hover:bg-bg-1 text-xs px-3 py-2.5 rounded-xl transition-colors text-left; }
-  .data-tool-btn-danger { @apply bg-red-500/5 border border-red-500/20 hover:bg-red-500/10 text-red-400; }
+  .data-tool-btn       { @apply flex items-center gap-2.5 bg-bg-2 hover:bg-line2 text-[13.5px] text-fg px-4 py-3 rounded-xl transition-colors text-left; }
+  .data-tool-btn-danger { @apply bg-transparent border border-score-red/40 hover:bg-score-red/10 text-score-red; }
 
   /* Pipeline log terminal — dark monospace card with header strip and
      scrollable body. */
-  .pipeline-log-card   { @apply bg-[#0c0c0e] border border-line2/80 rounded-2xl overflow-hidden font-mono text-[10px] leading-relaxed shadow-inner; }
-  .pipeline-log-header { @apply bg-bg-1/60 px-3 py-1.5 border-b border-line2/80 flex justify-between items-center; }
-  .pipeline-log-title  { @apply text-fg-1 font-sans font-semibold tracking-widest text-[9px]; }
-  .pipeline-log-body   { @apply p-3 h-40 overflow-y-auto text-fg-1 space-y-0.5; }
+  .pipeline-log-card   { @apply bg-bg-0 border border-line rounded-2xl overflow-hidden font-mono text-[11.5px] leading-relaxed; }
+  .pipeline-log-header { @apply px-5 pt-4 pb-1 flex justify-between items-center; }
+  .pipeline-log-title  { @apply text-fg-1 font-sans font-medium text-[13px]; }
+  .pipeline-log-body   { @apply px-2 pb-3 h-56 overflow-y-auto text-fg-1; }
 
   /* KNN reference photos — the neighbour thumbnails in AssetDetail.
      3 across at the modal's ~380px width; square-cropped so a row of
@@ -499,7 +437,66 @@
    emitted later in the bundle (component import order), so a single
    class would lose the cascade. */
 .leaflet-container.leaflet-container {
-  background: #aad3df;
+  background: #cfdcd9;
+  font-family: inherit;
+}
+/* Quiet the basemap so the photo markers carry the page. */
+.leaflet-tile-pane { filter: saturate(0.45) brightness(1.05) contrast(0.92); }
+[data-theme='dark'] .leaflet-container.leaflet-container { background: #1b2623; }
+[data-theme='dark'] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.95) contrast(0.82);
+}
+html .leaflet-container .leaflet-control-attribution {
+  background: rgb(var(--c-bg) / 0.6);
+  color: rgb(var(--c-fg-1));
+  font-size: 10px;
+}
+html .leaflet-container .leaflet-control-attribution a { color: rgb(var(--c-fg-0)); }
+html .leaflet-container .leaflet-bar { border: 0; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); border-radius: 10px; overflow: hidden; }
+html .leaflet-container .leaflet-bar a {
+  background: rgb(var(--c-bg-1) / 0.95);
+  color: rgb(var(--c-fg));
+  border-bottom-color: rgb(var(--c-line2));
+}
+html .leaflet-container .leaflet-bar a:hover { background: rgb(var(--c-bg-2)); }
+
+/* Photo marker: a round thumbnail with its photo count. */
+.photo-marker { background: none; border: 0; }
+.photo-marker > div {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transition: transform 160ms ease-out;
+}
+.photo-marker:hover { z-index: 9000 !important; }
+.photo-marker:hover > div { transform: scale(1.12); }
+.leaflet-container .leaflet-marker-pane .photo-marker img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9999px;
+  border: 2.5px solid #fff;
+  background: rgb(var(--c-bg-2));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.photo-marker b {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  background: #fff;
+  color: #14221b;
+  font: 600 10.5px/1.45 system-ui, sans-serif;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.leaflet-container .leaflet-marker-pane .photo-marker.is-selected img { border-color: rgb(var(--c-accent)); border-width: 4px; }
+.photo-marker.is-selected > div { transform: scale(1.12); }
+@media (prefers-reduced-motion: reduce) {
+  .photo-marker > div { transition: none; }
 }
 
 /* Tailwind utility escape hatches — for the handful of cases where a

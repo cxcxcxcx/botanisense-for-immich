@@ -78,7 +78,7 @@ export function HealthBanner() {
       role={isRed ? 'alert' : 'status'}
       className={
         isRed
-          ? 'm-3 p-3 rounded-md border border-[#a44] bg-[#2a1414] text-[#fbb] text-[13px]'
+          ? 'm-3 p-3 rounded-md border border-score-red/60 bg-score-red/10 text-score-red text-[13px]'
           : 'm-3 p-3 rounded-md border border-[#aa8] bg-[#2a2414] text-[#fdc] text-[13px]'
       }
     >
@@ -97,7 +97,7 @@ export function HealthBanner() {
                 {b.fixConnection && (
                   <button
                     type="button"
-                    className="px-2 py-0.5 rounded border border-[#a44] text-[#fbb] text-[11px] hover:bg-[#3a1c1c]"
+                    className="px-2 py-0.5 rounded border border-score-red/60 text-score-red text-[11px] hover:bg-score-red/15"
                     onClick={() => dispatch({ type: 'OPEN_CONNECTION_MODAL' })}
                   >
                     Fix connection

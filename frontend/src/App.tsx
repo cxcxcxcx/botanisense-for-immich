@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Header } from './components/Header';
-import { Toolbar } from './components/Toolbar';
+import { Home } from './components/Home';
+import { RunIntro } from './components/RunIntro';
 import { Grid } from './components/Grid';
 import { BboxClusterGrid } from './components/BboxClusterGrid';
 import { LocationMapView } from './components/LocationMapView';
@@ -14,7 +15,6 @@ import { StatusPanel } from './components/StatusPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Welcome } from './components/Welcome';
 import { HealthBanner } from './components/HealthBanner';
-import { PlantaeLegend } from './components/PlantaeLegend';
 import { ShortcutsHelpModal } from './components/ShortcutsHelpModal';
 import { SelectionActionBar } from './components/SelectionActionBar';
 import { ConnectionModal } from './components/ConnectionModal';
@@ -133,19 +133,17 @@ export function App() {
           Header above stays rendered so the user can still navigate. */}
       <ErrorBoundary>
       <HealthBanner />
-      <main className={`pb-8 ${view === 'run' ? 'max-w-[1100px] mx-auto py-4 px-3 sm:px-6' : ''}`}>
+      <main className={`${view === 'map' ? '' : 'pb-[calc(2rem+var(--nav-h))]'} ${view === 'run' ? 'max-w-[1240px] mx-auto pt-4 px-3 sm:px-6' : ''}`}>
         {view === 'run' ? (
-          <section className="run-section">
-            {/* Run-page sections, top-to-bottom:
-                  1. Pipeline run — params + Run button + live progress
-                  2. Sync to IMMICH — clusters / Plantae / Fungi / Remove
-                  3. Data tools — KNN status + build / EXIF backfill / purge / detect people
-                  4. Logs — pipeline + worker output */}
+          <>
+          <RunIntro />
+          <div className="run-section">
+            <div className="flex min-w-0 flex-col gap-5">
             <section className="run-card" aria-label="Pipeline">
               <header className="run-card-header">
                 <h3 className="run-card-title">
                   <PipelineIcon />
-                  Pipeline
+                  Scan for plants
                 </h3>
                 <button
                   type="button"
@@ -157,7 +155,7 @@ export function App() {
                   })}
                   aria-expanded={paramsOpen}
                 >
-                  {paramsOpen ? 'Hide params' : 'Edit params'}
+                  {paramsOpen ? 'Hide settings' : 'Settings'}
                 </button>
               </header>
               <ParamsForm paramsOpen={paramsOpen} />
@@ -165,18 +163,21 @@ export function App() {
                 <StatusPanel />
               </div>
             </section>
-            <ImmichSync />
-            <LegendBar />
-            <section className="pipeline-log-card" aria-label="Pipeline log">
+            <section className="pipeline-log-card" aria-label="Scan log">
               <header className="pipeline-log-header">
-                <span className="pipeline-log-title">PIPELINE LOG</span>
-                <span className="text-fg-2 font-sans text-[10px]">tail</span>
+                <span className="pipeline-log-title">Log of the last scan</span>
               </header>
               <div className="pipeline-log-body">
                 <LogTail active={true} />
               </div>
             </section>
-          </section>
+            </div>
+            <div className="flex min-w-0 flex-col gap-5">
+              <ImmichSync />
+              <LegendBar />
+            </div>
+          </div>
+          </>
         ) : view === 'map' ? (
           <LocationMapView />
         ) : view === 'botanisense' && BotanisensePage ? (
@@ -193,16 +194,12 @@ export function App() {
         ) : (
           <>
             <Welcome />
-            <Toolbar />
+            <Home />
           </>
         )}
       </main>
       <AssetViewer />
       <JobPanel />
-      {/* PlantaeLegend — bottom-left on every view. The Run page
-          already has its own tier indicator next to the slider, so
-          we pass `dismissible={false}` there to avoid a duplicate. */}
-      <PlantaeLegend dismissible={view !== 'run'} />
       <SelectionActionBar />
       <ShortcutsHelpModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <ConnectionModal />

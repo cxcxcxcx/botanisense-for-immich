@@ -121,14 +121,14 @@ async function shoot(c, shot, opts) {
     while (Date.now() - t0 < opts.timeout) {
       const imgsDone = await evaluate(`[...document.images].filter(i => {
         const r = i.getBoundingClientRect();
-        return r.bottom > 0 && r.top < innerHeight && r.width > 0;
+        return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width > 0;
       }).every(i => i.complete)`);
       // Long-lived requests (the SSE event stream) never finish; only
       // require quiet, not an empty in-flight set beyond a couple.
       if (imgsDone && inflight.size <= 2 && Date.now() - lastActivity > opts.settle) return;
       await sleep(200);
     }
-    console.warn(`  ${shot.name}: page did not settle in ${opts.timeout} ms, capturing anyway`);
+    console.warn(`  ${shot.name}: page did not settle in ${opts.timeout} ms (${inflight.size} requests open), capturing anyway`);
   };
 
   if (shot.localStorage) {

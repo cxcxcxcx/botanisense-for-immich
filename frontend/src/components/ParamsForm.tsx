@@ -29,7 +29,7 @@
 // The Run button's visual state tracks the actual pipeline run via
 // the SSE stream — when /api/events reports status="running" the
 // button shows "Running…" and is disabled; when the run finishes
-// (status="done") it reverts to "Run Pipeline". Tracking a local
+// (status="done") it reverts to "Start a scan". Tracking a local
 // `busy` boolean during the click was useless because /api/run
 // returns immediately (the child runs in the background).
 
@@ -54,34 +54,34 @@ const FIELDS: Record<string, FieldHelp> = {
   // Main knob — exposed at the top of the params panel, NOT inside a
   // disclosure. Expressed as a percent (0-100).
   stop_criteria_pct: {
-    label: 'stop-criteria threshold',
+    label: 'Keep searching while at least',
     help: "Percent of each batch that must look like plants-or-fungi for the search to keep going. Lower = stricter (search stops sooner, fewer photos gathered). 30% is a sensible default — drop to 10-15% if your library is mostly non-plants and you want the run to terminate fast; raise to 50%+ to keep pulling even sparse batches.",
     placeholder: '30',
     min: 0,
     max: 100,
     step: 5,
-    suffix: '%',
+    suffix: '% of a batch are plants',
   },
   query: {
-    label: 'query',
+    label: 'Search phrase',
     help: "Free-text search phrase sent to Immich to pick the candidate photos. Leave blank to use the server default (the QUERY env var, typically 'intentional plant photos').",
     placeholder: 'intentional plant photos',
   },
   n_samples: {
-    label: 'photos to fetch',
+    label: 'Photos to fetch at most',
     help: 'How many candidate photos to pull from Immich for this run. Higher = more to classify, longer runtime. The search also stops earlier if it hits the stop-criteria boundary, so this is a soft cap rather than a hard target.',
     placeholder: '20000',
     min: 1,
   },
   top_k: {
-    label: 'predictions per photo',
+    label: 'Names kept per photo',
     help: 'How many species-rank predictions to keep per photo. Shown in each card. 5 is plenty for the UI; raising it just stores more rows.',
     placeholder: '5',
     min: 1,
     max: 20,
   },
   batch_size: {
-    label: 'batch',
+    label: 'Photos per batch',
     help: 'How many images BioCLIP processes at once. Most users run on CPU — 16 is a sensible default (CPUs plateau around 16-32). Lower if you are tight on RAM; GPU users can push higher (32-64) until VRAM fills.',
     placeholder: '16',
     min: 1,
@@ -236,7 +236,7 @@ export function ParamsForm({ paramsOpen }: Props) {
   };
 
   const inputCls =
-    'bg-bg-2 text-fg border border-line2 px-2.5 py-[5px] rounded text-[0.85rem] font-mono focus:outline-none focus:border-accent';
+    'bg-bg-2 text-fg border border-line2 px-3 py-1.5 rounded-lg text-[13.5px] focus:outline-none focus:border-accent';
 
   // Hide a suggestion chip once the user has the same text in the
   // query box (case-insensitive, trimmed). Avoids the "I just
@@ -259,7 +259,7 @@ export function ParamsForm({ paramsOpen }: Props) {
           className="run-pipeline-btn"
         >
           <PlayIcon />
-          {busy ? 'Running…' : 'Run Pipeline'}
+          {busy ? 'Scanning…' : 'Start a scan'}
         </button>
       </div>
 
@@ -270,7 +270,7 @@ export function ParamsForm({ paramsOpen }: Props) {
               most consequential per-run decision sits at the top.
               A 0-100 number input with a % suffix; placeholder shows
               the server default (30%) so blank = "use default". */}
-          <label className="text-fg-1 text-[0.8rem] flex flex-col gap-[3px]">
+          <label className="text-fg-1 text-[13px] flex flex-col gap-[3px]">
             <span className="flex items-center gap-1.5">
               {FIELDS.stop_criteria_pct?.label}
               <HintBadge text={FIELDS.stop_criteria_pct?.help ?? ''} />
@@ -287,14 +287,13 @@ export function ParamsForm({ paramsOpen }: Props) {
                 placeholder={FIELDS.stop_criteria_pct?.placeholder}
                 title={FIELDS.stop_criteria_pct?.help}
               />
-              <span className="text-fg-2 text-[0.8rem] font-mono">
+              <span className="text-fg-2 text-[13px]">
                 {FIELDS.stop_criteria_pct?.suffix}
               </span>
             </span>
-            <small className="text-fg-2 mt-0.5 text-[0.72rem] leading-[1.4]">
-              How strict the plant-density check is before the search
-              stops. Lower = the run terminates sooner with fewer
-              photos; higher = it keeps crawling through mixed batches.
+            <small className="text-fg-2 mt-0.5 text-[12.5px] leading-[1.4]">
+              Lower ends the scan sooner, with fewer photos. Higher keeps
+              going through mixed batches.
             </small>
           </label>
 
@@ -308,10 +307,10 @@ export function ParamsForm({ paramsOpen }: Props) {
           <details
             open={queryOpen}
             onToggle={e => setQueryOpen((e.target as HTMLDetailsElement).open)}
-            className="text-fg-1 text-[0.8rem]"
+            className="text-fg-1 text-[13px]"
           >
-            <summary className="cursor-pointer text-fg-1 hover:text-fg text-[0.8rem] py-1">
-              Query &amp; photos to fetch
+            <summary className="cursor-pointer text-fg-1 hover:text-fg text-[13px] py-1">
+              What to search for
             </summary>
             <div className="flex flex-col gap-3 pt-2">
               {/* Suggestion chips — one click fills the query.
@@ -320,8 +319,8 @@ export function ParamsForm({ paramsOpen }: Props) {
                   an empty row). */}
               {visibleSuggestions.length > 0 && (
                 <div className="flex flex-col gap-[3px]">
-                  <span className="text-fg-1 text-[0.8rem]">
-                    query suggestions
+                  <span className="text-fg-1 text-[13px]">
+                    Suggestions
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {visibleSuggestions.map(s => (
@@ -330,7 +329,7 @@ export function ParamsForm({ paramsOpen }: Props) {
                         type="button"
                         onClick={() => setQuery(s)}
                         title={`Use "${s}" as the query`}
-                        className="text-fg-1 bg-bg-2 hover:bg-bg-3 border border-line2 hover:border-accent px-2 py-[3px] rounded-full text-[0.75rem] font-mono transition-colors"
+                        className="text-fg-1 bg-bg-2 hover:bg-line2 border border-line2 hover:border-accent px-2 py-[3px] rounded-full text-[12.5px] transition-colors"
                       >
                         {s}
                       </button>
@@ -339,7 +338,7 @@ export function ParamsForm({ paramsOpen }: Props) {
                 </div>
               )}
 
-              <label className="text-fg-1 text-[0.8rem] flex flex-col gap-[3px]">
+              <label className="text-fg-1 text-[13px] flex flex-col gap-[3px]">
                 {FIELDS.query?.label}
                 <input
                   type="text"
@@ -349,14 +348,14 @@ export function ParamsForm({ paramsOpen }: Props) {
                   placeholder={FIELDS.query?.placeholder}
                   title={FIELDS.query?.help}
                 />
-                <small className="text-fg-2 mt-0.5 text-[0.72rem] leading-[1.4]">
+                <small className="text-fg-2 mt-0.5 text-[12.5px] leading-[1.4]">
                   What to ask Immich's smart-search. Try{' '}
                   <em>"red flowers"</em>, <em>"ferns in shade"</em>, or{' '}
                   <em>"succulents on a windowsill"</em>.
                 </small>
               </label>
 
-              <label className="text-fg-1 text-[0.8rem] flex flex-col gap-[3px] min-w-[180px] flex-[1_1_180px]">
+              <label className="text-fg-1 text-[13px] flex flex-col gap-[3px] min-w-[180px] flex-[1_1_180px]">
                 {FIELDS.n_samples?.label}
                 <input
                   type="number"
@@ -376,13 +375,13 @@ export function ParamsForm({ paramsOpen }: Props) {
           <details
             open={advancedOpen}
             onToggle={e => setAdvancedOpen((e.target as HTMLDetailsElement).open)}
-            className="text-fg-1 text-[0.8rem]"
+            className="text-fg-1 text-[13px]"
           >
-            <summary className="cursor-pointer text-fg-1 hover:text-fg text-[0.8rem] py-1">
-              Advanced (batch, top-K)
+            <summary className="cursor-pointer text-fg-1 hover:text-fg text-[13px] py-1">
+              Speed and memory
             </summary>
             <div className="flex flex-wrap items-start gap-x-5 gap-y-3 pt-2">
-              <label className="text-fg-1 text-[0.8rem] flex flex-col gap-[3px] min-w-[180px] flex-[1_1_180px]">
+              <label className="text-fg-1 text-[13px] flex flex-col gap-[3px] min-w-[180px] flex-[1_1_180px]">
                 {FIELDS.top_k?.label}
                 <input
                   type="number"
@@ -396,7 +395,7 @@ export function ParamsForm({ paramsOpen }: Props) {
                 />
               </label>
 
-              <label className="text-fg-1 text-[0.8rem] flex flex-col gap-[3px] min-w-[180px] flex-[1_1_180px]">
+              <label className="text-fg-1 text-[13px] flex flex-col gap-[3px] min-w-[180px] flex-[1_1_180px]">
                 {FIELDS.batch_size?.label}
                 <input
                   type="number"

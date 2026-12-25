@@ -29,6 +29,7 @@ export default {
       },
       fontFamily: {
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'monospace'],
+        display: ['"Playfair Display"', 'Iowan Old Style', 'Georgia', 'serif'],
         sans: ['system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
       },
     },

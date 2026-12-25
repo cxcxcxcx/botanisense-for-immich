@@ -6,6 +6,7 @@ interface Props {
 }
 
 const SHORTCUTS: Array<{ key: string; label: string; desc: string }> = [
+  { key: '/', label: '/', desc: 'Search plants' },
   { key: 'b', label: 'b', desc: 'Browse view' },
   { key: 'm', label: 'm', desc: 'Map view' },
   { key: 'r', label: 'r', desc: 'Run / Sync view' },
@@ -29,9 +30,9 @@ export function ShortcutsHelpModal({ open, onClose }: Props) {
         </thead>
         <tbody>
           {SHORTCUTS.map(s => (
-            <tr key={s.key} className="border-t border-[#222]">
+            <tr key={s.key} className="border-t border-line">
               <td className="py-2 pr-3">
-                <kbd className="font-mono text-[12px] px-1.5 py-0.5 rounded border border-[#456] bg-bg-2 text-fg">
+                <kbd className="font-mono text-[12px] px-1.5 py-0.5 rounded border border-line2 bg-bg-2 text-fg">
                   {s.label}
                 </kbd>
               </td>

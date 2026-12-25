@@ -9,19 +9,11 @@ import {
   type BotanisenseMe,
   type DeviceCodeStart,
 } from '../api/botanisense';
+import { DiaryPreview } from './DiaryPreview';
 import { useToasts } from './ToastProvider';
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-function Leaf({ size = 28 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
-      <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
-    </svg>
-  );
 }
 
 /**
@@ -84,34 +76,29 @@ export function BotanisenseConnect() {
   };
 
   const points = [
-    ['Your diaries, next to your library', 'Browse your BotaniSense plant diaries here, with each diary photo linked to its original in Immich.'],
-    ['Find more of the same plant', 'Search your whole library for other photos of a diary plant, and add the ones you pick.'],
-    ['Send photos to a diary', 'From any photo or a multi-selection: upload to BotaniSense, add to a diary, or start a new one.'],
+    ['Your diaries, next to your library', 'Each diary photo links to its original in Immich.'],
+    ['Find more of the same plant', 'Search the whole library for a diary plant, and add the photos you pick.'],
+    ['Send photos to a diary', 'Add one photo or many to a diary, or start a new one with them.'],
   ];
 
   return (
-    <section className="mx-auto mt-6 max-w-[40rem] rounded-2xl border border-line2 bg-bg-1 px-6 py-8 sm:px-10" aria-label="Connect BotaniSense">
-      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-accent/15 text-accent">
-        <Leaf />
-      </div>
-      <h2 className="m-0 text-[20px] font-semibold text-fg">Connect your BotaniSense diary</h2>
-      <p className="mt-1.5 mb-0 text-[13.5px] leading-relaxed text-fg-1">
-        BotaniSense is the plant-diary app. Connecting this instance to your own account lets the two work together:
+    <section className="mx-auto grid max-w-[1180px] items-center gap-x-16 gap-y-10 px-4 pt-8 pb-10 sm:px-8 lg:min-h-[calc(100dvh-9rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)]" aria-label="Connect BotaniSense">
+      <div>
+      <h1 className="page-title text-[2.5rem] sm:text-[clamp(2.6rem,4.4vw,4rem)]">Follow a plant through the years</h1>
+      <p className="mt-4 mb-0 max-w-[50ch] text-[16px] leading-relaxed text-fg-0">
+        BotaniSense is a plant diary app. Connect your account, and the photos already in this library can fill its pages.
       </p>
-      <ul className="mt-5 mb-0 flex list-none flex-col gap-3.5 p-0">
+      <dl className="mt-7 mb-0 flex max-w-[52ch] flex-col gap-4">
         {points.map(([title, body]) => (
-          <li key={title} className="flex gap-3">
-            <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-            <span>
-              <span className="block text-[13.5px] font-medium text-fg">{title}</span>
-              <span className="block text-[12.5px] leading-relaxed text-fg-1">{body}</span>
-            </span>
-          </li>
+          <div key={title}>
+            <dt className="text-[14.5px] font-semibold text-fg">{title}</dt>
+            <dd className="m-0 mt-0.5 text-[14px] leading-relaxed text-fg-1">{body}</dd>
+          </div>
         ))}
-      </ul>
+      </dl>
 
       {error && (
-        <div role="alert" className="mt-5 rounded-md border border-[#a44] bg-[#3a1414] px-3 py-2 text-[12.5px] text-red-200">
+        <div role="alert" className="mt-5 rounded-md border border-score-red/60 bg-score-red/10 px-3 py-2 text-[12.5px] text-score-red">
           {error}
         </div>
       )}
@@ -138,7 +125,7 @@ export function BotanisenseConnect() {
           <button
             type="button"
             disabled={starting}
-            className="rounded-lg bg-accent-dark px-4 py-2 text-[14px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            className="rounded-full bg-accent-dark px-6 py-3 text-[15px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
             onClick={start}
           >
             {starting ? 'Starting…' : 'Connect BotaniSense'}
@@ -148,9 +135,11 @@ export function BotanisenseConnect() {
           </a>
         </div>
       )}
-      <p className="mt-4 mb-0 text-[11.5px] text-fg-2">
+      <p className="mt-5 mb-0 max-w-[52ch] text-[12.5px] leading-relaxed text-fg-1">
         You sign in on botanisense.app; this instance never sees your password. Nothing is uploaded until you add a photo.
       </p>
+      </div>
+      <DiaryPreview />
     </section>
   );
 }
@@ -231,7 +220,7 @@ export function BotanisenseAccountMenu({ user }: { user: User }) {
           <a role="menuitem" href={`${BOTANISENSE_WEB_URL}/tabs`} target="_blank" rel="noreferrer" className="block rounded-md px-2.5 py-1.5 text-fg-1 no-underline hover:bg-bg-2 hover:text-fg">
             Open BotaniSense ↗
           </a>
-          <button role="menuitem" type="button" disabled={disconnecting} onClick={disconnect} className="block w-full rounded-md px-2.5 py-1.5 text-left text-red-300 hover:bg-[#3a1414] disabled:opacity-50">
+          <button role="menuitem" type="button" disabled={disconnecting} onClick={disconnect} className="block w-full rounded-md px-2.5 py-1.5 text-left text-score-red hover:bg-score-red/10 disabled:opacity-50">
             {disconnecting ? 'Disconnecting…' : 'Disconnect this instance'}
           </button>
         </div>
