@@ -5075,7 +5075,11 @@ def bbox_cluster_summary(conn: sqlite3.Connection) -> dict:
             agg["new_assets"].add(aid)
         agg["latest_captured_at"] = _max_iso(agg["latest_captured_at"], r["captured_at"])
 
-        quality = float(r["sp_score"] or 0.0) * float(r["det_score"] or 0.0)
+        # Sharpness counts: a tiny crop is a blurry cover however sure the ID.
+        quality = (
+            float(r["sp_score"] or 0.0) * float(r["det_score"] or 0.0)
+            * min(1.0, float(r["area"] or 0.0) / 0.15) ** 0.5
+        )
         area_bonus = min(float(r["area"] or 0.0), 0.5)
         # Prefer box crops (is_box=1) over fallback photos for cluster cover.
         cand_key = (1, 0 if r["has_person"] else 1, round(quality, 4), round(area_bonus, 4), -did)

@@ -21,6 +21,7 @@ Run with:
 from __future__ import annotations
 
 import asyncio
+import datetime as _dt
 import json
 import logging
 import os
@@ -50,6 +51,7 @@ from pydantic import BaseModel
 
 import storage
 import diary_match
+import highlights
 from immich_client import ImmichClient, ImmichProbeError
 import clusters
 import location_guess
@@ -1629,10 +1631,15 @@ _bbox_clustering_jobs_lock = threading.Lock()
 _bbox_clustering_jobs: dict[str, dict] = {}
 
 
+# /api/home, one entry per date; same lifetime as the cluster summary.
+_home_cache: dict[str, dict] = {}
+
+
 def _invalidate_bbox_clusters_cache() -> None:
     global _bbox_clusters_cache
     with _bbox_clusters_cache_lock:
         _bbox_clusters_cache = None
+        _home_cache.clear()
     with _clusters_cache_lock:
         _cluster_sim_cache.clear()
 
@@ -1784,6 +1791,44 @@ async def start_bbox_clustering_refit(params: BboxClusteringRefitParams | None =
         name=f"bbox-cluster-refit-{job_id[:8]}",
     ).start()
     return {"job_id": job_id}
+
+
+@app.get("/api/home")
+async def home_endpoint(
+    # The viewer's local date; the container clock is usually UTC.
+    date: _dt.date | None = Query(default=None),
+) -> dict:
+    """Season picks + "on this day" photos for the Browse home page."""
+    today = date or _dt.date.today()
+    key = today.isoformat()
+    with _bbox_clusters_cache_lock:
+        hit = _home_cache.get(key)
+    if hit is not None:
+        return hit
+
+    def _build() -> dict:
+        with storage.connect(DB_PATH) as conn:
+            return highlights.home(conn, today)
+
+    payload = await asyncio.to_thread(_build)
+    with _bbox_clusters_cache_lock:
+        if len(_home_cache) >= 8:
+            _home_cache.clear()
+        _home_cache[key] = payload
+    return payload
+
+
+@app.get("/api/bbox-clusters/{cluster_id}/profile")
+async def bbox_cluster_profile_endpoint(cluster_id: int) -> dict:
+    """One plant group over the year and on the map (plant page header)."""
+    def _build() -> dict | None:
+        with storage.connect(DB_PATH) as conn:
+            return highlights.profile(conn, cluster_id)
+
+    payload = await asyncio.to_thread(_build)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="no such plant group")
+    return payload
 
 
 @app.get("/api/bbox-clusters/{cluster_id}")
@@ -2567,6 +2612,51 @@ async def get_map_clusters(
     return payload
 
 
+_PLACE_IDS_RE = r"^loc-(wide-|region-)?\d+(,loc-(wide-|region-)?\d+)*$"
+
+
+def _resolve_place_assets(
+    place_id: str, granularity: str, min_photos: int, guessed: str, **facets
+) -> list[str]:
+    """Asset ids of the map place(s) in `place_id` (comma-separated). Ids are
+    indices into the partition the map drew, so it is recomputed here under
+    the same granularity / min_photos / guessed / facets."""
+    radius, prefix = {
+        "fine": (map_clusters.PLACE_RADIUS_FINE_M, "loc-"),
+        "wide": (map_clusters.PLACE_RADIUS_WIDE_M, "loc-wide-"),
+        "region": (map_clusters.PLACE_RADIUS_REGION_M, "loc-region-"),
+    }[granularity]
+    wanted = set(place_id.split(","))
+    with storage.connect(DB_PATH) as conn:
+        rows = storage.get_geo_assets(
+            conn,
+            plantae_green=PLANTAE_GREEN,
+            plantae_yellow=PLANTAE_YELLOW,
+            guessed=guessed,
+            **facets,
+        )
+    partition = map_clusters.cluster_by_location(
+        rows, radius_m=radius, min_photos=min_photos, id_prefix=prefix, include_asset_ids=True,
+    )
+    return [a for c in partition["clusters"] if c["id"] in wanted for a in c.get("asset_ids") or []]
+
+
+@app.get("/api/map/plants")
+async def map_place_plants_endpoint(
+    place_id: str = Query(pattern=_PLACE_IDS_RE, max_length=8000),
+    place_granularity: str = Query(default="fine", pattern="^(fine|wide|region)$"),
+    place_min_photos: int = Query(default=2, ge=1, le=500),
+    place_guessed: str = Query(default="include", pattern="^(include|exclude|only)$"),
+) -> dict:
+    """The named plant groups photographed at a place (Map tab, so no facets)."""
+    def _build() -> dict:
+        ids = _resolve_place_assets(place_id, place_granularity, place_min_photos, place_guessed)
+        with storage.connect(DB_PATH) as conn:
+            return {"plants": highlights.groups_in(conn, ids)}
+
+    return await asyncio.to_thread(_build)
+
+
 @app.get("/api/results")
 async def get_results(
     page: int = Query(default=0, ge=0),
@@ -2594,9 +2684,12 @@ async def get_results(
     # (places can overlap), which made the marker count disagree with the
     # grid's total. Resolved server-side by recomputing the same partition
     # (the URL carries granularity + min_photos so the id is reproducible).
-    place_id: str | None = Query(default=None, pattern=r"^loc-(wide-|region-)?\d+$"),
+    # A comma-separated list is the union of places (one bubble on the map can
+    # stand for several).
+    place_id: str | None = Query(default=None, pattern=_PLACE_IDS_RE, max_length=8000),
     place_granularity: str = Query(default="fine", pattern="^(fine|wide|region)$"),
     place_min_photos: int = Query(default=2, ge=1, le=500),
+    place_guessed: str = Query(default="include", pattern="^(include|exclude|only)$"),
     # Default is 'time' (capture date DESC) — matches the frontend
     # DEFAULT_FILTERS.sort and the "Newest first" pill in Grid.tsx.
     # Clients passing plantae/score instead send sort='rank' (no-op
@@ -2668,7 +2761,7 @@ async def get_results(
     has_filter = any(v is not None for v in (cluster_id, cluster_group, species, genus, family, has_person, plantae, near_lat, place_id))
     near_key = f":nlat={near_lat}:nlng={near_lng}:nr={near_radius}" if near_lat is not None and near_lng is not None else ""
     place_key = (
-        f":place={place_id}:pg={place_granularity}:pm={place_min_photos}"
+        f":place={place_id}:pg={place_granularity}:pm={place_min_photos}:pgs={place_guessed}"
         if place_id is not None else ""
     )
     cache_key = (
@@ -2724,40 +2817,18 @@ async def get_results(
     # that partition, so the three values must travel together.
     place_asset_ids: list[str] | None = None
     if place_id is not None:
-        place_radius, place_prefix = {
-            "fine": (map_clusters.PLACE_RADIUS_FINE_M, "loc-"),
-            "wide": (map_clusters.PLACE_RADIUS_WIDE_M, "loc-wide-"),
-            "region": (map_clusters.PLACE_RADIUS_REGION_M, "loc-region-"),
-        }[place_granularity]
-
-        def _resolve_place_assets() -> list[str]:
-            with storage.connect(DB_PATH) as conn:
-                geo_rows = storage.get_geo_assets(
-                    conn,
-                    cluster_id=cluster_id,
-                    cluster_ids=cluster_ids_filter,
-                    species=species,
-                    genus=genus,
-                    family=family,
-                    has_person=has_person,
-                    plantae=plantae,
-                    plantae_green=PLANTAE_GREEN,
-                    plantae_yellow=PLANTAE_YELLOW,
-                    include_non_plants=include_non_plants,
-                )
-            partition = map_clusters.cluster_by_location(
-                geo_rows,
-                radius_m=place_radius,
-                min_photos=place_min_photos,
-                id_prefix=place_prefix,
-                include_asset_ids=True,
-            )
-            for cluster in partition["clusters"]:
-                if cluster["id"] == place_id:
-                    return cluster.get("asset_ids") or []
-            return []
-
-        place_asset_ids = await asyncio.to_thread(_resolve_place_assets)
+        place_asset_ids = await asyncio.to_thread(
+            _resolve_place_assets,
+            place_id, place_granularity, place_min_photos, place_guessed,
+            cluster_id=cluster_id,
+            cluster_ids=cluster_ids_filter,
+            species=species,
+            genus=genus,
+            family=family,
+            has_person=has_person,
+            plantae=plantae,
+            include_non_plants=include_non_plants,
+        )
         if not place_asset_ids:
             return {
                 "error": "no assets match this filter",
@@ -2989,6 +3060,7 @@ async def asset_detail(asset_id: str) -> dict:
                 "detections": detections,
                 "plant_attribution": plant_attribution,
                 "library_neighbors": library_neighbors,
+                "plant_groups": highlights.asset_groups(conn, asset_id),
                 "knn": knn_payload,
             }
 
