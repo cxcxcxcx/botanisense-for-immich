@@ -370,7 +370,7 @@ export function LocationMapView({ scope, variant = 'page', onOpenInGrid }: Locat
       {!loading && !error && places.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-[400] flex items-center justify-center p-6">
           <div className="max-w-sm rounded-2xl bg-bg-1/95 px-6 py-5 text-center shadow-2xl backdrop-blur">
-            <h2 className="m-0 font-display text-[22px] text-fg">No photos with a location</h2>
+            <h2 className="m-0 text-[18px] font-semibold text-fg">No photos with a location</h2>
             <p className="mt-2 mb-0 text-[13.5px] leading-relaxed text-fg-1">
               The map uses the GPS position stored in your photos. “Read dates and GPS” on the Run page gets it from Immich.
             </p>
@@ -539,7 +539,7 @@ function PlacePanel({ place, facets, guessed, showPlants, panelRef, onSeeAll, on
     >
       <div className="flex shrink-0 items-start gap-3 px-4 sm:px-5">
         <div className="min-w-0 flex-1">
-          <h2 className="m-0 font-display text-[23px] font-semibold leading-tight text-fg sm:text-[27px]">{fmtRange(place.start, place.end) || photos}</h2>
+          <h2 className="m-0 text-[18px] font-semibold leading-tight text-fg">{fmtRange(place.start, place.end) || photos}</h2>
           <p className="mt-1.5 mb-0 text-[12.5px] text-fg-1">{facts.join('  ·  ')}</p>
         </div>
         <button type="button" aria-label="Close place" title="Close (Esc)" onClick={onClose} className="-mt-1 -mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-1 hover:bg-bg-2 hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">

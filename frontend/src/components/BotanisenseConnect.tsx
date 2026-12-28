@@ -84,7 +84,7 @@ export function BotanisenseConnect() {
   return (
     <section className="mx-auto grid max-w-[1180px] items-center gap-x-16 gap-y-10 px-4 pt-8 pb-10 sm:px-8 lg:min-h-[calc(100dvh-9rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)]" aria-label="Connect BotaniSense">
       <div>
-      <h1 className="page-title text-[2.5rem] sm:text-[clamp(2.6rem,4.4vw,4rem)]">Follow a plant through the years</h1>
+      <h1 className="page-title">Follow a plant through the years</h1>
       <p className="mt-4 mb-0 max-w-[50ch] text-[16px] leading-relaxed text-fg-0">
         BotaniSense is a plant diary app. Connect your account, and the photos already in this library can fill its pages.
       </p>

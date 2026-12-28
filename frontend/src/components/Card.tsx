@@ -34,12 +34,12 @@ export function Card({ row, siblings, viewerIds, pos, marker }: Props) {
       marker={marker}
       label={
         named && named.score >= NAME_AT_REST ? (
-          <span className="line-clamp-1 font-display text-[13.5px] italic">{named.species}</span>
+          <span className="line-clamp-1 text-[13px] italic">{named.species}</span>
         ) : undefined
       }
       caption={
         <>
-          {named && <span className="line-clamp-2 font-display text-[14px] leading-tight italic">{named.species}</span>}
+          {named && <span className="line-clamp-2 text-[13px] leading-tight italic">{named.species}</span>}
           <span className="mt-0.5 flex justify-between gap-2 text-[11.5px] text-white/85">
             <span className="truncate">{date}</span>
             {named && <span className="tabular-nums">{Math.round(named.score * 100)}%</span>}

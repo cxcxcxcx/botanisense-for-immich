@@ -52,7 +52,7 @@ export function SkimImage({ cover, load, fallback }: Props) {
     >
       {!loaded && !failed && <span className="shimmer absolute inset-0" aria-hidden="true" />}
       {failed ? (
-        <span className="absolute inset-0 flex items-center justify-center font-display text-4xl text-fg-3">{fallback}</span>
+        <span className="absolute inset-0 flex items-center justify-center text-3xl font-medium text-fg-3">{fallback}</span>
       ) : (
         <img
           src={cover.src}

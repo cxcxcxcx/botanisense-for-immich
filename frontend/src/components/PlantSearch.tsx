@@ -208,7 +208,7 @@ export function PlantSearch() {
                       <span className="h-11 w-11 shrink-0 rounded-lg bg-bg-2" />
                     )}
                     <span className="min-w-0 flex-1">
-                      <span className={`block truncate font-display text-[16px] font-medium leading-tight ${h.italic ? 'italic' : ''}`}>{h.title}</span>
+                      <span className={`block truncate text-[14.5px] font-medium leading-tight ${h.italic ? 'italic' : ''}`}>{h.title}</span>
                       <span className="block truncate text-[12px] text-fg-1">{h.sub}</span>
                     </span>
                     <span className="text-[12.5px] tabular-nums text-fg-2">{h.count.toLocaleString()}</span>

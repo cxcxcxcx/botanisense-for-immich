@@ -47,7 +47,7 @@ export function DiaryPreview() {
         return (
           <figure key={p.asset_id} className={`absolute m-0 overflow-hidden rounded-lg bg-white p-2.5 pb-0 shadow-[0_14px_40px_rgba(0,0,0,0.35)] ${SPOTS[i]}`}>
             <img src={f.src} alt="" style={f.position ? { objectPosition: f.position } : undefined} className="aspect-[4/3] w-full rounded-[3px] object-cover" />
-            <figcaption className="py-2 font-display text-[15px] text-[#24372d]">
+            <figcaption className="py-2 text-[14px] font-medium text-[#24372d]">
               {new Date(p.captured_at!).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
             </figcaption>
           </figure>

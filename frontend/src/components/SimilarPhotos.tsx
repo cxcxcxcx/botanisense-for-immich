@@ -1,6 +1,6 @@
 // "Similar photos" in the viewer: like the whole photo, or like one of the
 // plants in it. The pictures on top switch between them; the results are one
-// list, most similar first, with no cut-off ("Show more" goes on).
+// list, most similar first, with no cut-off (the last cell loads more).
 import { useEffect, useRef, useState } from 'react';
 import { getBboxNeighbors, getSimilarPhotos } from '../api/endpoints';
 import { ApiError } from '../api/client';
@@ -105,6 +105,10 @@ export function SimilarPhotos({ assetId, initial, boxes, names, selected, onSele
   const choice = (on: boolean) =>
     `relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-bg-0 p-0 transition-opacity ${on ? 'ring-2 ring-accent ring-offset-2 ring-offset-bg-1' : 'opacity-65 hover:opacity-100'}`;
   const hits = found?.hits ?? [];
+  // While there is more, the last picture's cell is the "Show more" button,
+  // so the grid keeps whole rows and needs no extra line.
+  const next = found && !found.done ? hits[hits.length - 1] : undefined;
+  const shown = next ? hits.slice(0, -1) : hits;
 
   return (
     <section id="viewer-similar" aria-label="Similar photos" className="border-t border-line px-5 py-4">
@@ -133,7 +137,7 @@ export function SimilarPhotos({ assetId, initial, boxes, names, selected, onSele
       {error && <p className="my-2 text-[12.5px] text-fg-1">{error}</p>}
       {found && hits.length === 0 && !error && <p className="my-2 text-[12.5px] text-fg-1">Nothing similar in your library yet.</p>}
       <div className={`grid grid-cols-4 gap-1.5 ${plants.length > 0 ? '' : 'mt-2.5'}`}>
-        {hits.map(h => (
+        {shown.map(h => (
           <button
             key={h.id}
             type="button"
@@ -145,18 +149,22 @@ export function SimilarPhotos({ assetId, initial, boxes, names, selected, onSele
             <img src={h.src} alt="" loading="lazy" className="aspect-square w-full object-cover transition-transform group-hover:scale-[1.03]" />
           </button>
         ))}
-        {busy && Array.from({ length: found ? 4 : FIRST }, (_, i) => <span key={i} className="shimmer aspect-square rounded-md bg-bg-2" />)}
+        {next && (
+          <button
+            type="button"
+            onClick={() => load(MORE)}
+            disabled={busy}
+            aria-label="Show more similar photos"
+            className="group relative overflow-hidden rounded-md bg-bg-0 p-0"
+          >
+            <img src={next.src} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/60 px-1 text-center text-[12.5px] font-medium leading-tight text-white transition-colors group-hover:bg-black/70">
+              {busy ? 'Loading…' : 'Show more'}
+            </span>
+          </button>
+        )}
+        {busy && !found && Array.from({ length: FIRST }, (_, i) => <span key={i} className="shimmer aspect-square rounded-md bg-bg-2" />)}
       </div>
-      {found && !found.done && (
-        <button
-          type="button"
-          onClick={() => load(MORE)}
-          disabled={busy}
-          className="mt-3 h-9 w-full rounded-full bg-bg-2 text-[13px] font-medium text-fg hover:bg-line2 disabled:opacity-60"
-        >
-          {busy ? 'Loading…' : 'Show more'}
-        </button>
-      )}
     </section>
   );
 }

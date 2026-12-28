@@ -1,4 +1,4 @@
-import type { Detection } from '../api/types';
+import type { Detection, Prediction } from '../api/types';
 
 /** A detection group ready to draw. `id`/`score` come from the best
  * member, so clicking or classifying still targets a real detection. */
@@ -15,6 +15,18 @@ export function plantBoxes(detections: Detection[], namedIds: number[]): Display
   const plants = detections.filter(d => !NOT_PLANTS.has(d.label));
   const sure = plants.filter(d => namedIds.includes(d.id) || d.score >= 0.4);
   return mergeDetectionsForDisplay(sure.length > 0 ? sure : plants);
+}
+
+/** What one box could be, best first. The box itself answers, or, for merged
+ *  parts, the first member that was classified. Animals and near-zero guesses
+ *  are left out, but the best guess always stays. */
+export function boxGuesses(detections: Detection[], box: number, members: number[] = []): Prediction[] {
+  for (const id of [box, ...members]) {
+    const all = detections.find(d => d.id === id)?.bbox_predictions ?? [];
+    const plants = all.filter(p => p.kingdom !== 'Animalia');
+    if (plants.length > 0) return plants.filter((p, i) => i === 0 || p.score >= 0.02).slice(0, 5);
+  }
+  return [];
 }
 
 /** Plant-PART labels that may be merged when their boxes are adjacent:

@@ -82,7 +82,7 @@ export function PlantHeader({ clusterId, meta, titleRef }: Props) {
       </div>
 
       <div className="flex min-w-0 flex-col">
-        <h1 ref={titleRef} className={`page-title text-[2.6rem] sm:text-[clamp(2.8rem,4.4vw,4.4rem)] ${genus ? 'italic' : ''}`}>
+        <h1 ref={titleRef} className={`page-title ${genus ? 'italic' : ''}`}>
           {name ? plantTitle(name) : ' '}
         </h1>
         {latin.length > 0 && (
@@ -91,7 +91,7 @@ export function PlantHeader({ clusterId, meta, titleRef }: Props) {
             {latin.slice(0, mixed || genus ? 3 : 1).map((s, i, a) => (
               <span key={s.species}>
                 {i > 0 && (i === a.length - 1 ? (mixed ? ' or ' : ' and ') : ', ')}
-                <span className="font-display italic">{s.species}</span>
+                <span className="italic">{s.species}</span>
               </span>
             ))}
           </p>

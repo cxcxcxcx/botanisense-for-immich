@@ -123,7 +123,7 @@ export function BboxClusterGrid() {
             <span className="text-[13px]">Plants</span>
           </button>
           <div className={`min-w-0 flex-1 truncate text-center transition-opacity ${hasHeader && titleVisible ? 'opacity-0' : ''}`} aria-hidden={hasHeader}>
-            <span className="font-display text-[17px] font-semibold text-fg">{title}</span>
+            <span className="text-[15px] font-semibold text-fg">{title}</span>
             {meta && <span className="ml-2.5 text-[12.5px] tabular-nums text-fg-1">{meta.n_assets.toLocaleString()} photos</span>}
           </div>
           <SortPicker value={sort} options={SORT_OPTIONS} onChange={setSort} />

@@ -4,8 +4,9 @@
 // the list it was opened from.
 //
 // The panel reads top to bottom by how often each part is wanted:
-//   name + date → its plant groups, map → BotaniSense (only in builds with it) → plants in the photo
-//   → similar photos (to the whole photo or to one plant) → details → debug.
+//   name + date → its plant groups, map → BotaniSense (only in builds with it) → similar photos
+//   (to the whole photo or to one plant; more reliable than the names) → the names: every
+//   plant in the photo, or what the picked one could be → details → debug.
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getAsset, reclassifyBbox, reclassify, getConfig, getKnnStatus } from '../api/endpoints';
 import type { KnnStatus, AssetDetail as AssetDetailType, PlantAttributionRow } from '../api/types';
@@ -19,7 +20,7 @@ import { SimilarPhotos } from './SimilarPhotos';
 import { useModal } from '../state/AppContext';
 import { useViewer } from '../hooks/useViewer';
 import { photoKey } from '../lib/nav';
-import { plantBoxes } from '../lib/bbox';
+import { boxGuesses, plantBoxes } from '../lib/bbox';
 import { useToasts } from './ToastProvider';
 import { formatPct } from '../lib/format';
 import { copyTextOrSelect } from '../lib/clipboard';
@@ -50,6 +51,16 @@ const IconCheck = () => <Svg size={13}><polyline points="20 6 9 17 4 12" /></Svg
 const IconBoxes = () => <Svg size={15}><rect x="3" y="3" width="11" height="11" rx="1.5" /><rect x="10" y="10" width="11" height="11" rx="1.5" /></Svg>;
 const IconChevron = () => <Svg size={12}><polyline points="9 18 15 12 9 6" /></Svg>;
 
+/** Google's "G": marks every link that opens a Google search. */
+const IconGoogle = () => (
+  <svg width="13" height="13" viewBox="0 0 48 48" className="shrink-0" role="img" aria-label="Google">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+);
+
 // Quoted exact phrase + a hint word so "Rose" doesn't return recipes.
 function googleSearchUrl(term: string, hint?: string): string {
   const q = hint ? `"${term}" ${hint}` : `"${term}"`;
@@ -57,9 +68,9 @@ function googleSearchUrl(term: string, hint?: string): string {
 }
 
 /** A titled block of the info panel. */
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+function Section({ title, aside, joined, children }: { title: string; aside?: ReactNode; /** Continues the section above. */ joined?: boolean; children: ReactNode }) {
   return (
-    <section className="border-t border-line px-5 py-4">
+    <section aria-label={title} className={joined ? 'px-5 pb-4' : 'border-t border-line px-5 py-4'}>
       <div className="mb-2.5 flex items-baseline justify-between gap-2">
         <h3 className="m-0 text-[14px] font-semibold text-fg">{title}</h3>
         {aside}
@@ -97,23 +108,24 @@ function PlantRow({
   onSimilar,
   onHover,
 }: {
-  r: PlantAttributionRow;
+  r: Pick<PlantAttributionRow, 'species' | 'common_name' | 'genus' | 'score'>;
   onSimilar?: () => void;
-  onHover: (on: boolean) => void;
+  onHover?: (on: boolean) => void;
 }) {
   const impliedGenus = !!(r.genus && r.species && r.species.toLowerCase().split(/\s+/)[0] === r.genus.toLowerCase());
   const query = r.genus && !impliedGenus ? `${r.genus} ${r.species}` : r.species;
   return (
-    <li className="group flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-bg-2" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
+    <li className="group flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-bg-2" onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}>
       <div className="min-w-0 flex-1">
         <a
           href={googleSearchUrl(query, 'plant')}
           target="_blank"
           rel="noopener noreferrer"
-          title={`Search the web for "${r.species}"`}
-          className="block truncate font-display text-[15px] italic text-fg no-underline hover:text-accent"
+          title={`Search Google for "${r.species}"`}
+          className="flex items-center gap-1.5 text-[14px] text-fg no-underline hover:text-accent"
         >
-          {r.species}
+          <span className="truncate italic">{r.species}</span>
+          <IconGoogle />
         </a>
         {r.common_name && <div className="truncate text-[12.5px] text-fg-1">{r.common_name}</div>}
       </div>
@@ -355,7 +367,9 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const fullTop1 = data?.top_predictions[0];
   // The breadcrumb follows the headline plant, not the whole-photo top-1
   // (on a table of pots those disagree).
-  const taxon = rows[0] ?? fullTop1;
+  // Names under the similar photos: the picked plant's, or the whole photo's.
+  const guesses = similarTo == null ? null : boxGuesses(data?.detections ?? [], similarTo, boxes.find(b => b.member_ids.includes(similarTo))?.member_ids);
+  const taxon = guesses ? guesses[0] : rows[0] ?? fullTop1;
   const head = data ? headline(data) : null;
   const plantaeScore = data?.taxon_scores?.Plantae;
   const debugDetections = (data?.detections ?? []).filter(d => d.score >= 0.2);
@@ -448,8 +462,8 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
         {data && head && (
           <>
             <header className="px-5 pt-6 pb-5">
-              <h2 className="m-0 font-display text-[28px] font-semibold leading-tight text-fg">{head.title}</h2>
-              {head.latin && <div className="mt-1 font-display text-[15px] italic text-fg-1">{head.latin}</div>}
+              <h2 className="m-0 text-[20px] font-semibold leading-tight text-fg">{head.title}</h2>
+              {head.latin && <div className="mt-0.5 text-[14px] italic text-fg-1">{head.latin}</div>}
               <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-fg-1">
                 <span>{formatWhen(data.captured_at) || data.original_file_name}</span>
                 {data.latitude != null && data.longitude != null && (
@@ -474,7 +488,7 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                       onClick={() => setFilters({ group_by: 'cluster', cluster_id: g.cluster_id, page: 0 }, 'browse-content')}
                       className="flex items-center gap-3 rounded-xl bg-bg-2 px-3.5 py-2.5 text-left transition-colors hover:bg-line2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
-                      <span className="min-w-0 flex-1 truncate font-display text-[16px] font-semibold text-fg">{g.name === 'Mixed' ? 'Unnamed look-alikes' : g.name}</span>
+                      <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{g.name === 'Mixed' ? 'Unnamed look-alikes' : g.name}</span>
                       <span className="shrink-0 text-[12.5px] tabular-nums text-fg-1">{g.n_assets.toLocaleString()} photos</span>
                       <span className="text-fg-1"><IconChevron /></span>
                     </button>
@@ -490,26 +504,47 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
               )}
             </header>
 
+            <SimilarPhotos
+              assetId={data.asset_id}
+              initial={data.library_neighbors}
+              boxes={bboxCount > 0 ? boxes : []}
+              names={names}
+              selected={similarTo}
+              onSelect={setSimilarTo}
+              onOpen={openSimilar}
+            />
+
             <Section
-              title="Plants in this photo"
-              aside={rows.length > 0 ? <span className="text-[11px] text-fg-2">{rows.length} found</span> : null}
+              joined
+              title={guesses ? 'What this plant could be' : 'Plants in this photo'}
+              aside={!guesses && rows.length > 0 ? <span className="text-[11px] text-fg-2">{rows.length} found</span> : null}
             >
               {(taxon?.family || taxon?.genus) && (
                 <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[13px] text-fg-1">
                   {taxon?.family && (
-                    <a href={googleSearchUrl(taxon.family, 'plant family')} target="_blank" rel="noopener noreferrer" className="text-fg-1 no-underline hover:text-accent" title={`Search the web for family ${taxon.family}`}>
+                    <a href={googleSearchUrl(taxon.family, 'plant family')} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-fg-1 no-underline hover:text-accent" title={`Search Google for family ${taxon.family}`}>
                       {taxon.family}
+                      <IconGoogle />
                     </a>
                   )}
                   {taxon?.family && taxon?.genus && <IconChevron />}
                   {taxon?.genus && (
-                    <a href={googleSearchUrl(taxon.genus, 'plant genus')} target="_blank" rel="noopener noreferrer" className="italic text-fg-1 no-underline hover:text-accent" title={`Search the web for genus ${taxon.genus}`}>
-                      {taxon.genus}
+                    <a href={googleSearchUrl(taxon.genus, 'plant genus')} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-fg-1 no-underline hover:text-accent" title={`Search Google for genus ${taxon.genus}`}>
+                      <span className="italic">{taxon.genus}</span>
+                      <IconGoogle />
                     </a>
                   )}
                 </div>
               )}
-              {rows.length === 0 ? (
+              {guesses ? (
+                guesses.length > 0 ? (
+                  <ul className="-mx-2 m-0 list-none p-0">
+                    {guesses.map(p => <PlantRow key={p.species} r={p} />)}
+                  </ul>
+                ) : (
+                  <p className="m-0 text-[12.5px] text-fg-1">This plant has no name yet. The next scan looks for one.</p>
+                )
+              ) : rows.length === 0 ? (
                 <p className="m-0 text-[12.5px] italic text-fg-1">
                   No plants confidently identified in this photo.
                   {attribution?.plantae_score != null && <> Plant score {formatPct(attribution.plantae_score)}.</>}
@@ -526,22 +561,12 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                   ))}
                 </ul>
               )}
-              {rows.length > PLANTS_SHOWN && (
+              {!guesses && rows.length > PLANTS_SHOWN && (
                 <button type="button" className="mt-1.5 text-[12px] text-accent hover:underline" onClick={() => setShowAllPlants(v => !v)}>
                   {showAllPlants ? 'Show fewer' : `Show all ${rows.length}`}
                 </button>
               )}
             </Section>
-
-            <SimilarPhotos
-              assetId={data.asset_id}
-              initial={data.library_neighbors}
-              boxes={bboxCount > 0 ? boxes : []}
-              names={names}
-              selected={similarTo}
-              onSelect={setSimilarTo}
-              onOpen={openSimilar}
-            />
 
             {knnStatus?.index_built && (
               <Section

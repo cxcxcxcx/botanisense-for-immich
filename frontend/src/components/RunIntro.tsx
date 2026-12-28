@@ -21,7 +21,7 @@ export function RunIntro() {
   return (
     <header className="mb-7 flex flex-wrap items-end justify-between gap-x-12 gap-y-5 pt-3">
       <div>
-        <h1 className="page-title text-[2.4rem] sm:text-[3rem]">Your library</h1>
+        <h1 className="page-title">Your library</h1>
         <p className="mt-2 mb-0 max-w-[52ch] text-[15px] leading-relaxed text-fg-1">
           Scan Immich for new plant photos, and send the results back as albums.
         </p>
@@ -31,7 +31,7 @@ export function RunIntro() {
           {stats.map(s => (
             <div key={s.label} className="flex flex-col-reverse">
               <dt className="text-[13px] text-fg-1">{s.label}</dt>
-              <dd className="m-0 font-display text-[30px] font-semibold leading-tight text-fg">{s.value.toLocaleString()}</dd>
+              <dd className="m-0 text-[22px] font-semibold leading-tight text-fg">{s.value.toLocaleString()}</dd>
             </div>
           ))}
         </dl>

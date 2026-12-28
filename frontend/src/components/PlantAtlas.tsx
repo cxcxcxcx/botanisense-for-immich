@@ -213,7 +213,7 @@ export function PlantAtlas({ onOpen }: Props) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5 sm:px-6">
           <h2 className="section-title">
             Every plant
-            {tiles && <span className="ml-2.5 font-sans text-[13px] font-normal text-fg-2">{named.length.toLocaleString()} {group?.noun ?? 'groups'}</span>}
+            {tiles && <span className="ml-2.5 text-[13px] font-normal text-fg-2">{named.length.toLocaleString()} {group?.noun ?? 'groups'}</span>}
           </h2>
           <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
             <div className="seg" role="group" aria-label="Group by">
@@ -307,7 +307,7 @@ function PlantTile({ tile, big = false, plain = false, onOpen }: { tile: Tile; b
       <span className="tile-scrim" />
       <span className={`pointer-events-none absolute inset-x-0 bottom-0 text-white ${big ? 'p-4' : 'p-3'}`}>
         {!plain && (
-          <span className={`block truncate font-display font-semibold leading-tight ${tile.italic ? 'italic' : ''} ${big ? 'text-[25px]' : 'text-[16.5px]'}`}>
+          <span className={`block truncate font-semibold leading-tight ${tile.italic ? 'italic' : ''} ${big ? 'text-[18px]' : 'text-[14px]'}`}>
             {tile.label}
           </span>
         )}

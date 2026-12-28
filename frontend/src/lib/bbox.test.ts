@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Detection } from '../api/types';
-import { mergeDetectionsForDisplay, plantBoxes } from './bbox';
+import { boxGuesses, mergeDetectionsForDisplay, plantBoxes } from './bbox';
 
 function det(
   id: number,
@@ -88,5 +88,22 @@ describe('plantBoxes', () => {
   });
   it('falls back to the weak ones when there is nothing better', () => {
     expect(plantBoxes([d(1, 'plant', 0.28), d(2, 'hand', 0.9)], []).map(b => b.id)).toEqual([1]);
+  });
+});
+
+describe('boxGuesses', () => {
+  const guess = (species: string, score: number, kingdom = 'Plantae') => ({ species, common_name: null, score, kingdom, family: null, genus: null });
+  const box = (id: number, bbox_predictions?: ReturnType<typeof guess>[]) => ({ id, label: 'plant', score: 0.5, x: 0, y: 0, w: 1, h: 1, bbox_predictions });
+
+  it('drops animals and near-zero guesses', () => {
+    const d = [box(1, [guess('A', 0.6), guess('Spider', 0.2, 'Animalia'), guess('B', 0.05), guess('C', 0.01)])];
+    expect(boxGuesses(d, 1).map(p => p.species)).toEqual(['A', 'B']);
+  });
+  it('keeps the best guess however unsure', () => {
+    expect(boxGuesses([box(1, [guess('A', 0.01), guess('B', 0.005)])], 1).map(p => p.species)).toEqual(['A']);
+  });
+  it('asks the merged members when the box itself was not classified', () => {
+    expect(boxGuesses([box(1), box(2, [guess('A', 0.4)])], 1, [1, 2]).map(p => p.species)).toEqual(['A']);
+    expect(boxGuesses([box(1)], 1)).toEqual([]);
   });
 });

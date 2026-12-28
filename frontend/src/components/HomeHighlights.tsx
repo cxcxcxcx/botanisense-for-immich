@@ -61,36 +61,37 @@ export function HomeHighlights({ onOpenPlant }: Props) {
   if (!data) return <div className="h-[60vh]" aria-hidden="true" />;
   if (data.stats.n_photos === 0) return null;
   const { season } = data;
-  const [lead, ...rest] = season;
+  const lead = season[0];
   const scrollBy = (dir: 1 | -1) =>
     strip.current?.scrollBy({ left: dir * strip.current.clientWidth * 0.8, behavior: 'smooth' });
   const arrowBtn = 'hidden h-9 w-9 items-center justify-center rounded-full bg-bg-2 text-fg-0 hover:text-fg disabled:opacity-30 sm:flex';
 
   return (
     <div className="px-3 pt-4 sm:px-6 sm:pt-5">
-      <section aria-label="In season" className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        <div className="col-span-2 flex flex-col justify-end pt-2 pb-4 sm:row-span-2 sm:pr-8 sm:pb-2">
-          <h1 className="page-title text-[2.9rem] sm:text-[clamp(2.8rem,5vw,5rem)]">{lead ? seasonLabel() : 'Your plants'}</h1>
-          <p className="mt-3 mb-0 max-w-[34ch] text-[15px] leading-relaxed text-fg-0 sm:text-[16px]">
-            {lead ? 'The plants you photograph more at this time of year than at any other.' : 'Every plant found in your photo library.'}
-          </p>
-        </div>
-        {lead && [lead, ...rest.slice(0, 4)].map((s, i) => {
+      <section aria-label="In season">
+        <h1 className="page-title">{lead ? seasonLabel() : 'Your plants'}</h1>
+        <p className="mt-1 mb-3.5 text-[14px] leading-relaxed text-fg-1">
+          {lead ? 'The plants you photograph more at this time of year than at any other.' : 'Every plant found in your photo library.'}
+        </p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        {season.slice(0, 6).map((s, i) => {
           const big = i === 0;
+          // Six columns fit two big tiles and four small ones.
+          const wide = i === 1 && season.length >= 6;
           return (
             <button
               key={s.cluster_id}
               type="button"
               onClick={() => onOpenPlant(s.cluster_id)}
               title={`${s.n_season} of ${s.n_total} photos were taken around this time of year, in ${s.n_years} different years`}
-              className={`group relative overflow-hidden rounded-xl bg-bg-2 text-left ${big ? 'col-span-2 aspect-[4/3] sm:row-span-2 sm:aspect-square' : `aspect-square ${i > 2 ? 'sm:max-lg:hidden' : ''}`}`}
+              className={`group relative overflow-hidden rounded-xl bg-bg-2 text-left ${big ? 'col-span-2 aspect-[4/3] sm:row-span-2 sm:aspect-square' : `aspect-square ${wide ? 'lg:col-span-2 lg:row-span-2' : ''} ${i === 5 ? 'max-lg:hidden' : ''}`}`}
             >
               <span className="absolute inset-0 block transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:transition-none">
-                <SkimImage cover={framed(s.cover, big ? 1100 : 500)} fallback={s.name.charAt(0)} />
+                <SkimImage cover={framed(s.cover, big || wide ? 1100 : 500)} fallback={s.name.charAt(0)} />
               </span>
               <span className="tile-scrim" />
               <span className={`pointer-events-none absolute inset-x-0 bottom-0 text-white ${big ? 'p-5' : 'p-3'}`}>
-                <span className={`block font-display font-semibold leading-tight ${big ? 'text-[30px]' : 'truncate text-[17px]'}`}>{s.name}</span>
+                <span className={`block font-semibold leading-tight ${big ? 'text-[19px]' : `truncate text-[14px] ${wide ? 'lg:text-[19px]' : ''}`}`}>{s.name}</span>
                 <span className={`mt-0.5 block text-white/80 ${big ? 'text-[13.5px]' : 'text-[12px]'}`}>
                   {s.n_season} photos{big ? ` around now, over ${s.n_years} years` : ''}
                 </span>
@@ -98,11 +99,13 @@ export function HomeHighlights({ onOpenPlant }: Props) {
             </button>
           );
         })}
+        </div>
       </section>
 
       {memories.length > 0 && (
         <section aria-label="Around this day" className="mt-10">
-          <div className="mb-3 flex items-center gap-2">
+          {/* As tall as the arrows, which appear a moment later. */}
+          <div className="mb-3 flex min-h-9 items-center gap-2">
             <h2 className="section-title flex-1">Around this day</h2>
             {(edges.left || edges.right) && (
               <>
@@ -126,7 +129,7 @@ export function HomeHighlights({ onOpenPlant }: Props) {
                   <SkimImage cover={cover} load={() => photos} fallback={String(m.year)} />
                   <span className="tile-scrim" />
                   <span className="pointer-events-none absolute inset-x-0 bottom-0 p-3.5 text-white">
-                    <span className="block font-display text-[27px] font-semibold leading-none">{m.year}</span>
+                    <span className="block text-[17px] font-semibold leading-none">{m.year}</span>
                     <span className="mt-1.5 block text-[12px] text-white/80">
                       {m.count.toLocaleString()} photo{m.count === 1 ? '' : 's'}
                     </span>

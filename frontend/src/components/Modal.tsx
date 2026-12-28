@@ -39,7 +39,7 @@ export function Modal({ open, onClose, title, children, wide = false }: Props) {
     >
       <article className="m-0">
         <header className={`flex items-center justify-between px-6 ${wide ? 'pt-4 pb-3' : 'mb-2 border-b border-line py-4'}`}>
-          <h3 className="m-0 flex-1 font-display text-[21px] font-semibold">{title || 'Asset detail'}</h3>
+          <h3 className="m-0 flex-1 text-[17px] font-semibold">{title || 'Asset detail'}</h3>
           <button
             className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full text-[22px] leading-none text-fg-1 outline-none hover:bg-bg-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
             aria-label="Close"
