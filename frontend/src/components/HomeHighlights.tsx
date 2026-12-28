@@ -13,7 +13,6 @@ let cached: HomeResponse | null = null;
 
 interface Props {
   onOpenPlant: (clusterId: number) => void;
-  onOpenAll: () => void;
 }
 
 function Arrow({ left = false }: { left?: boolean }) {
@@ -24,7 +23,7 @@ function Arrow({ left = false }: { left?: boolean }) {
   );
 }
 
-export function HomeHighlights({ onOpenPlant, onOpenAll }: Props) {
+export function HomeHighlights({ onOpenPlant }: Props) {
   const today = localDate();
   const [data, setData] = useState<HomeResponse | null>(cached);
   const { dispatch } = useApp();
@@ -61,7 +60,7 @@ export function HomeHighlights({ onOpenPlant, onOpenAll }: Props) {
   // Hold the space while loading, so the plant list doesn't jump down.
   if (!data) return <div className="h-[60vh]" aria-hidden="true" />;
   if (data.stats.n_photos === 0) return null;
-  const { season, stats } = data;
+  const { season } = data;
   const [lead, ...rest] = season;
   const scrollBy = (dir: 1 | -1) =>
     strip.current?.scrollBy({ left: dir * strip.current.clientWidth * 0.8, behavior: 'smooth' });
@@ -74,18 +73,6 @@ export function HomeHighlights({ onOpenPlant, onOpenAll }: Props) {
           <h1 className="page-title text-[2.9rem] sm:text-[clamp(2.8rem,5vw,5rem)]">{lead ? seasonLabel() : 'Your plants'}</h1>
           <p className="mt-3 mb-0 max-w-[34ch] text-[15px] leading-relaxed text-fg-0 sm:text-[16px]">
             {lead ? 'The plants you photograph more at this time of year than at any other.' : 'Every plant found in your photo library.'}
-          </p>
-          <div className="mt-5">
-            <button
-              type="button"
-              onClick={onOpenAll}
-              className="rounded-full bg-accent-dark px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-accent-hover"
-            >
-              See all photos
-            </button>
-          </div>
-          <p className="mt-4 mb-0 hidden text-[13px] text-fg-2 sm:block">
-            {stats.first_year && stats.first_year !== stats.last_year ? `Your plant photos, ${stats.first_year} to ${stats.last_year}` : ''}
           </p>
         </div>
         {lead && [lead, ...rest.slice(0, 4)].map((s, i) => {

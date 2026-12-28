@@ -31,10 +31,12 @@ export function Home() {
       {!filters.q.trim() && (
         <HomeHighlights
           onOpenPlant={id => open({ group_by: 'cluster', cluster_id: id, page: 0 })}
-          onOpenAll={() => open({ cluster_id: undefined, supergroup: undefined, species: undefined, genus: undefined, family: undefined, page: 0 })}
         />
       )}
-      <PlantAtlas onOpen={open} />
+      <PlantAtlas
+        onOpen={open}
+        onOpenAll={() => open({ cluster_id: undefined, supergroup: undefined, species: undefined, genus: undefined, family: undefined, page: 0 })}
+      />
     </>
   );
 }
