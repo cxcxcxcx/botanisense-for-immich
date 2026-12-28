@@ -3073,10 +3073,24 @@ async def asset_detail(asset_id: str) -> dict:
 # ---- Box-level similarity ------------------------------------------------
 
 
+@app.get("/api/asset/{asset_id}/similar")
+async def similar_photos(asset_id: str, k: int = 24, offset: int = 0) -> dict:
+    """More of the asset detail's `library_neighbors`, most similar first.
+    An empty page means the end."""
+    def _build() -> list[dict]:
+        with storage.connect(DB_PATH) as conn:
+            return storage.find_library_neighbors(
+                conn, asset_id=asset_id, k=min(max(int(k), 1), 100), offset=max(int(offset), 0),
+            )
+
+    return {"neighbors": await asyncio.to_thread(_build)}
+
+
 @app.get("/api/bbox/{detection_id}/neighbors")
 async def bbox_neighbors_route(
     detection_id: int,
     k: int = 12,
+    offset: int = 0,
     include_photos: bool = True,
 ) -> dict:
     """Similar source images and whole photos for one YOLO box.
@@ -3087,7 +3101,8 @@ async def bbox_neighbors_route(
     crops that image contributed), and the query's own asset is excluded
     so its other crops cannot self-match. `k` is distinct images, not
     crops. Whole photos are the fallback for photos where YOLO found
-    nothing.
+    nothing. There is no similarity cut-off: `offset` pages on,
+    and an empty page means the end.
     """
     take = min(max(int(k), 1), 50)
 
@@ -3097,6 +3112,7 @@ async def bbox_neighbors_route(
                 conn,
                 detection_id=int(detection_id),
                 k=take,
+                offset=max(int(offset), 0),
                 include_photos=include_photos,
             )
 

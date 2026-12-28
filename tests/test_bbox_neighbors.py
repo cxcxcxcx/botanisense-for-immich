@@ -140,3 +140,33 @@ def test_neighbors_can_exclude_whole_photos(neighbor_db):
     assert result is not None
     assert all(row["kind"] == "box" for row in result["neighbors"])
     assert "photo-only" not in {row["asset_id"] for row in result["neighbors"]}
+
+
+def test_neighbors_page_on_without_gaps_or_repeats(neighbor_db):
+    db, q_ids, _b_ids, _c_ids = neighbor_db
+    with storage.connect(db) as conn:
+        def page(k, offset):
+            return [n["asset_id"] for n in storage.bbox_neighbors(
+                conn, detection_id=q_ids[0], k=k, offset=offset)["neighbors"]]
+
+        assert page(1, 0) + page(1, 1) + page(1, 2) == page(3, 0)
+        assert len(set(page(3, 0))) == 3
+        assert page(5, 3) == []
+
+        def photos(k, offset):
+            return [n["asset_id"] for n in storage.find_library_neighbors(
+                conn, asset_id="query", k=k, offset=offset)]
+
+        assert photos(10, 0) == photos(1, 0) + photos(1, 1) == ["bouquet", "photo-only"]
+        assert photos(10, 2) == []
+
+
+def test_library_neighbors_see_new_photos(neighbor_db):
+    db, *_ = neighbor_db
+    with storage.connect(db) as conn:
+        assert len(storage.find_library_neighbors(conn, asset_id="query", k=10)) == 2
+    with storage.connect(db) as conn:
+        _add_photo(conn, "single", _vec(0.9, 0.1))
+    with storage.connect(db) as conn:
+        got = storage.find_library_neighbors(conn, asset_id="query", k=10)
+    assert [n["asset_id"] for n in got][0] == "single"

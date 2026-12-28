@@ -773,33 +773,64 @@ def asset_cluster_map(conn: sqlite3.Connection) -> dict[str, int]:
     return {r["asset_id"]: int(r["cluster_id"]) for r in rows}
 
 
+_LIBRARY_LOCK = threading.Lock()
+_LIBRARY_CACHE: tuple[tuple, tuple[list[str], np.ndarray, dict[str, int]]] | None = None
+
+
+def _library_matrix(conn: sqlite3.Connection) -> tuple[list[str], np.ndarray, dict[str, int]]:
+    """all_embeddings plus {asset_id: row}, kept until the database changes.
+    Reading 24k vectors took ~0.4 s of every photo opened; keeping them
+    costs ~72 MB."""
+    global _LIBRARY_CACHE
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    stats = []
+    for p in (path, f"{path}-wal"):
+        try:
+            st = os.stat(p)
+            # Every connection creates an empty WAL: that is no change.
+            stats.append((st.st_mtime_ns, st.st_size) if st.st_size else (0, 0))
+        except OSError:
+            stats.append((0, 0))
+    key = (path, *stats)
+    # Loading under the lock: parallel requests wait instead of each loading.
+    with _LIBRARY_LOCK:
+        if path and _LIBRARY_CACHE is not None and _LIBRARY_CACHE[0] == key:
+            return _LIBRARY_CACHE[1]
+        ids, matrix = all_embeddings(conn)
+        out = (ids, matrix, {aid: i for i, aid in enumerate(ids)})
+        if path:
+            _LIBRARY_CACHE = (key, out)
+        return out
+
+
 def find_library_neighbors(
-    conn: sqlite3.Connection, *, asset_id: str, k: int = 12
+    conn: sqlite3.Connection, *, asset_id: str, k: int = 12, offset: int = 0
 ) -> list[dict]:
     """Top-K most-similar OTHER assets in the local library by BioCLIP
-    embedding. Returns [{asset_id, original_file_name, thumbnail_url,
-    cluster_id, similarity}, ...] sorted by similarity desc.
+    embedding, after skipping the first `offset` (for "show more").
+    Returns [{asset_id, original_file_name, thumbnail_url, cluster_id,
+    similarity}, ...] sorted by similarity desc.
 
     Vectors are L2-normalized by pybioclip, so cosine similarity equals
-    the dot product. We materialize all embeddings (small N — ~12k) and
-    use a single matrix multiply to score every candidate, then sort and
-    pull top-K. Cosine similarity is rank-equivalent to euclidean in
+    the dot product: a single matrix multiply over the cached embeddings
+    is enough to score every candidate. Cosine similarity is rank-equivalent to euclidean in
     this regime, so either metric would pick the same neighbors.
     """
-    ids, matrix = all_embeddings(conn)
-    if matrix.size == 0 or asset_id not in ids:
+    ids, matrix, row_of = _library_matrix(conn)
+    self_idx = row_of.get(asset_id)
+    if self_idx is None:
         return []
-    self_idx = ids.index(asset_id)
     # One matrix multiply gives sim to every asset at once.
     sims = matrix @ matrix[self_idx]  # shape (N,), all in [-1, 1]
     sims[self_idx] = -2.0  # mask self out of the top-K
     n = len(sims)
     if n <= 1:
         return []
-    take = min(k, n - 1)
-    # argpartition is O(N), partial-sort just the K we want.
-    top = np.argpartition(-sims, take)[:take]
-    top = top[np.argsort(-sims[top])]
+    # Stable full sort, so equal scores keep their order from page to page.
+    # The query itself sorts last and is cut off by n - 1.
+    top = np.argsort(-sims, kind="stable")[: n - 1][offset : offset + k]
+    if len(top) == 0:
+        return []
     # Bulk-fetch metadata for the K neighbors (one IN-clause query).
     result_ids = [ids[i] for i in top]
     placeholders = ",".join("?" for _ in result_ids)
@@ -2831,9 +2862,11 @@ def bbox_neighbors(
     *,
     detection_id: int,
     k: int = 12,
+    offset: int = 0,
     include_photos: bool = True,
 ) -> dict | None:
-    """Top-K similar source images for a detection crop.
+    """Top-K similar source images for a detection crop, after skipping the
+    first `offset` images.
 
     Box and photo vectors both live in the teacher BioCLIP space, but the
     result is collapsed to **one row per source asset**. A target photo
@@ -2878,8 +2911,9 @@ def bbox_neighbors(
             if aid == query_asset:
                 sims[pos] = -2.0
 
-    take = min(max(1, int(k)), len(ids))
-    order = np.argsort(-sims)
+    skip = max(0, int(offset))
+    take = min(skip + max(1, int(k)), len(ids))
+    order = np.argsort(-sims, kind="stable")
     selected: list[tuple[str, int | str, str, float]] = []
     seen_assets: set[str] = {query_asset} if query_asset else set()
     for pos in order:
@@ -2896,6 +2930,7 @@ def bbox_neighbors(
         selected.append((str(kind), ident, aid, score))
     if not selected:
         return None
+    selected = selected[skip:]
 
     box_hits: list[tuple[int, float, str]] = [
         (int(ident), score, aid)
