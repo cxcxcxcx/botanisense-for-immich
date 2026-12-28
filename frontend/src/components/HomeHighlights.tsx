@@ -1,14 +1,14 @@
-// Top of the Browse page: what you tend to photograph at this time of year,
+// Top of the Plants page: what you tend to photograph at this time of year,
 // then the plant photos from around this day in earlier years. Both come
 // from the library's own dates; either part hides when there is nothing.
 import { useEffect, useRef, useState } from 'react';
 import { getHome } from '../api/endpoints';
 import type { HomeResponse } from '../api/types';
-import { useApp } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
 import { framed, localDate, seasonLabel } from '../lib/photo';
 import { SkimImage } from './SkimImage';
 
-// Kept across tab switches so coming back to Browse is instant.
+// Kept across tab switches so coming back to Plants is instant.
 let cached: HomeResponse | null = null;
 
 interface Props {
@@ -26,7 +26,7 @@ function Arrow({ left = false }: { left?: boolean }) {
 export function HomeHighlights({ onOpenPlant }: Props) {
   const today = localDate();
   const [data, setData] = useState<HomeResponse | null>(cached);
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const strip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
 
@@ -120,7 +120,7 @@ export function HomeHighlights({ onOpenPlant }: Props) {
                 <button
                   key={m.year}
                   type="button"
-                  onClick={() => dispatch({ type: 'OPEN_MODAL', assetId: m.photos[0]!.asset_id, siblings: m.photos.map(p => p.asset_id) })}
+                  onClick={() => viewer.open(m.photos[0]!.asset_id, m.photos.map(p => p.asset_id))}
                   className="group relative h-[230px] w-[168px] shrink-0 snap-start overflow-hidden rounded-xl bg-bg-2 text-left sm:h-[270px] sm:w-[200px]"
                 >
                   <SkimImage cover={cover} load={() => photos} fallback={String(m.year)} />

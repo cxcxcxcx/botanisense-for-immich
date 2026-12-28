@@ -8,6 +8,7 @@ import type {
   BboxClusteringStatus,
   BboxClustersResponse,
   BboxNeighborsResponse,
+  LibraryNeighbor,
   HomeResponse,
   PlantProfile,
 } from './types';
@@ -414,11 +415,15 @@ export const getKnnBuildLogs = (job_id: string, tail = 50) =>
 export const getBboxNeighbors = (
   detectionId: number,
   k = 12,
-  includePhotos = true,
+  offset = 0,
 ) =>
   fetchJson<BboxNeighborsResponse>(`/api/bbox/${detectionId}/neighbors`, {
-    query: { k, include_photos: includePhotos },
+    query: { k, offset },
   });
+
+// Photos like a whole photo, most similar first; an empty page is the end.
+export const getSimilarPhotos = (assetId: string, k: number, offset: number) =>
+  fetchJson<{ neighbors: LibraryNeighbor[] }>(`/api/asset/${assetId}/similar`, { query: { k, offset } });
 
 // ---- Box-level clustering ------------------------------------------------
 

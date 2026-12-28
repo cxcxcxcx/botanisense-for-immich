@@ -5,8 +5,8 @@
 //
 // The panel reads top to bottom by how often each part is wanted:
 //   name + date → its plant groups, map → BotaniSense (only in builds with it) → plants in the photo
-//   → similar box (after clicking a box) → similar photos → details → debug.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+//   → similar photos (to the whole photo or to one plant) → details → debug.
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getAsset, reclassifyBbox, reclassify, getConfig, getKnnStatus } from '../api/endpoints';
 import type { KnnStatus, AssetDetail as AssetDetailType, PlantAttributionRow } from '../api/types';
 import { thumbUrl } from '../lib/thumb';
@@ -14,9 +14,12 @@ import { Predictions } from './Predictions';
 import { KnnRefNeighbors } from './KnnRefNeighbors';
 import { DetectionBlock } from './DetectionBlock';
 import { Filmstrip } from './Filmstrip';
-import { PhotoStage, type BoxMode } from './PhotoStage';
-import { BboxNeighbors } from './BboxNeighbors';
-import { useApp, useModal } from '../state/AppContext';
+import { PhotoStage } from './PhotoStage';
+import { SimilarPhotos } from './SimilarPhotos';
+import { useModal } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
+import { photoKey } from '../lib/nav';
+import { plantBoxes } from '../lib/bbox';
 import { useToasts } from './ToastProvider';
 import { formatPct } from '../lib/format';
 import { copyTextOrSelect } from '../lib/clipboard';
@@ -66,9 +69,6 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-const BOX_MODES: BoxMode[] = ['auto', 'all', 'off'];
-const BOX_LABEL: Record<BoxMode, string> = { auto: 'Boxes on hover', all: 'All boxes', off: 'No boxes' };
-const isBoxMode = (v: unknown): v is BoxMode => v === 'auto' || v === 'all' || v === 'off';
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 function formatWhen(iso: string | null): string {
@@ -133,12 +133,14 @@ function PlantRow({
 }
 
 const PLANTS_SHOWN = 6;
-const NO_BOXES: AssetDetailType['detections'] = [];
-const NO_IDS: number[] = [];
+
+// Where the panel was when a similar photo was opened from it, by history
+// entry, so Back returns to that spot.
+const leftAt = new Map<string, { top: number; box: number | null }>();
 
 export function AssetViewer() {
   const modal = useModal();
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const ref = useRef<HTMLDialogElement>(null);
   const open = modal.open && modal.kind === 'asset' && !!modal.assetId;
 
@@ -153,7 +155,15 @@ export function AssetViewer() {
     }
     if (!open && d.open) d.close();
     document.documentElement.style.overflow = open ? 'hidden' : '';
-  }, [open]);
+    // Also after Back closed the dialog natively onto another photo.
+  }, [open, modal.assetId]);
+
+  // The browser wants the dialog gone (Android's Back, where `closedby` is
+  // not supported): one step back, which may be another photo.
+  const stepBack = () => {
+    if (photoKey()) window.history.back();
+    else viewer.close();
+  };
 
   return (
     <dialog
@@ -161,10 +171,19 @@ export function AssetViewer() {
       aria-label="Photo"
       tabIndex={-1}
       className="asset-viewer m-0 outline-none h-[100dvh] max-h-none w-screen max-w-none border-0 bg-bg-0 p-0 text-fg"
+      // Back belongs to the browser history, not to the dialog; Escape is
+      // handled with the other keys.
+      {...{ closedby: 'none' }}
+      onCancel={e => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        stepBack();
+      }}
       // React re-dispatches a nested dialog's (the diary picker's) close
       // event up the component tree: only this dialog's own close counts.
+      // The event can also arrive late, after another photo was opened.
       onClose={e => {
-        if (e.target === e.currentTarget) dispatch({ type: 'CLOSE_MODAL' });
+        if (e.target === e.currentTarget && open && !e.currentTarget.open) stepBack();
       }}
     >
       {open && <AssetDetail assetId={modal.assetId!} siblings={modal.siblings} />}
@@ -176,10 +195,11 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const [data, setData] = useState<AssetDetailType | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [copied, setCopied] = useState(false);
-  const [boxMode, setBoxMode] = usePersistedState<BoxMode>('botanisense:viewer-box-mode', 'auto', isBoxMode);
+  const [showBoxes, setShowBoxes] = usePersistedState<boolean>('botanisense:viewer-show-boxes', true, isBool);
   const [panel, setPanel] = usePersistedState<boolean>('botanisense:viewer-info', true, isBool);
   const [activeBox, setActiveBox] = useState<number | null>(null);
-  const [similarDetectionId, setSimilarDetectionId] = useState<number | null>(null);
+  /** Plant whose similar photos are listed; null = the whole photo. */
+  const [similarTo, setSimilarTo] = useState<number | null>(null);
   const [showAllPlants, setShowAllPlants] = useState(false);
   const [immichPublicUrl, setImmichPublicUrl] = useState<string | null>(null);
   // Box search needs the bbox backfill; /api/config reports the row count.
@@ -192,19 +212,28 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const lastStep = useRef(0);
   const setFilters = useUrlFilters();
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const push = useToasts();
 
+  const attribution = data?.plant_attribution;
+  const rows = attribution?.rows ?? [];
+  const boxes = useMemo(
+    () => plantBoxes(data?.detections ?? [], data?.plant_attribution?.highlight_detection_ids ?? []),
+    [data],
+  );
+  const names = useMemo(
+    () => new Map((data?.plant_attribution?.rows ?? []).flatMap(r => (r.detection_id != null ? [[r.detection_id, r.common_name || r.species] as const] : []))),
+    [data],
+  );
   const index = siblings ? siblings.indexOf(assetId) : -1;
   const prevId = index > 0 ? siblings![index - 1] : null;
   const nextId = index >= 0 && siblings && index < siblings.length - 1 ? siblings[index + 1] : null;
-  const go = useCallback(
-    (id: string | null) => {
-      if (id) dispatch({ type: 'OPEN_MODAL', assetId: id });
-    },
-    [dispatch],
-  );
-  const openOther = useCallback((id: string) => dispatch({ type: 'OPEN_MODAL', assetId: id }), [dispatch]);
+  const go = viewer.step;
+  const openSimilar = (id: string, ids: string[]) => {
+    leftAt.set(`${photoKey()}:${assetId}`, { top: panelRef.current?.scrollTop ?? 0, box: similarTo });
+    viewer.open(id, ids);
+  };
+  const back = useRef<{ top: number; box: number | null } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -212,7 +241,8 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
     setError(null);
     setCopied(false);
     setActiveBox(null);
-    setSimilarDetectionId(null);
+    back.current = leftAt.get(`${photoKey()}:${assetId}`) ?? null;
+    setSimilarTo(back.current?.box ?? null);
     setShowAllPlants(false);
     panelRef.current?.scrollTo({ top: 0 });
     // Flicking through: only ask for the photo that is stopped on.
@@ -229,6 +259,12 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
       window.clearTimeout(timer);
     };
   }, [assetId]);
+
+  useLayoutEffect(() => {
+    if (!data || !back.current) return;
+    panelRef.current?.scrollTo({ top: back.current.top });
+    back.current = null;
+  }, [data]);
 
   // Warm the neighbours' previews so stepping feels instant.
   useEffect(() => {
@@ -256,21 +292,23 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   }, []);
 
   // ←/→ step through the list; ignored while typing or when another dialog
-  // (the diary picker) is on top. Escape is the dialog's own cancel.
+  // (the diary picker) is on top. Escape closes the viewer.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
       const dialogs = document.querySelectorAll('dialog[open]');
       if (dialogs[dialogs.length - 1] !== stageRef.current?.closest('dialog')) return;
+      if (e.key === 'Escape') { e.preventDefault(); viewer.close(); return; }
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (e.key === 'ArrowLeft' && prevId) { e.preventDefault(); go(prevId); }
       if (e.key === 'ArrowRight' && nextId) { e.preventDefault(); go(nextId); }
       if (e.key === 'i') setPanel(!panel);
+      if (e.key === 'b') setShowBoxes(!showBoxes);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [prevId, nextId, go, panel, setPanel]);
+  }, [prevId, nextId, go, panel, setPanel, showBoxes, setShowBoxes, viewer]);
 
   const handleReclassifyAll = async () => {
     if (knnBusy) return;
@@ -313,11 +351,8 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
     }
   };
 
-  const close = () => dispatch({ type: 'CLOSE_MODAL' });
   const immichHref = immichPublicUrl ? `${immichPublicUrl.replace(/\/$/, '')}/photos/${assetId}` : null;
   const fullTop1 = data?.top_predictions[0];
-  const attribution = data?.plant_attribution;
-  const rows = attribution?.rows ?? [];
   // The breadcrumb follows the headline plant, not the whole-photo top-1
   // (on a table of pots those disagree).
   const taxon = rows[0] ?? fullTop1;
@@ -326,15 +361,10 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
   const debugDetections = (data?.detections ?? []).filter(d => d.score >= 0.2);
   const findSimilar = (id: number) => {
     setPanel(true);
-    setSimilarDetectionId(id);
+    setSimilarTo(id);
     window.setTimeout(() => document.getElementById('viewer-similar')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
 
-  // Leave the viewer for a page of the app.
-  const leaveTo = (go: () => void) => {
-    close();
-    go();
-  };
   const film = !!siblings && index >= 0 && siblings.length > 1;
 
   const chromeBtn =
@@ -350,32 +380,34 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
             key={assetId}
             assetId={assetId}
             alt={data?.original_file_name ?? ''}
-            detections={data?.detections ?? NO_BOXES}
-            highlightIds={attribution?.highlight_detection_ids ?? NO_IDS}
-            boxMode={boxMode}
+            boxes={boxes}
+            names={names}
+            showBoxes={showBoxes}
             activeId={activeBox}
-            onBoxClick={bboxCount > 0 ? findSimilar : undefined}
+            selectedId={similarTo}
+            onFind={bboxCount > 0 ? findSimilar : undefined}
             onPrev={prevId ? () => go(prevId) : undefined}
             onNext={nextId ? () => go(nextId) : undefined}
-            onClose={close}
+            onClose={viewer.close}
           />
           {error && <div className="absolute inset-x-0 bottom-6 px-6 text-center text-[13px] text-red-300">Could not load the details of this photo: {error.message}</div>}
 
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3">
-            <button type="button" className={`${chromeBtn} pointer-events-auto w-9 justify-center`} onClick={close} aria-label="Close" title="Close (Esc)">
+            <button type="button" className={`${chromeBtn} pointer-events-auto w-9 justify-center`} onClick={viewer.close} aria-label="Close" title="Close (Esc)">
               <IconX />
             </button>
             <div className="pointer-events-auto flex items-center gap-2">
-              {(data?.detections?.length ?? 0) > 0 && (
+              {boxes.length > 0 && (
                 <button
                   type="button"
-                  className={`${chromeBtn} px-3`}
-                  onClick={() => setBoxMode(BOX_MODES[(BOX_MODES.indexOf(boxMode) + 1) % BOX_MODES.length]!)}
-                  aria-label={`Plant boxes: ${BOX_LABEL[boxMode]}`}
-                  title="Plant boxes: on hover, always, or never"
+                  className={`${chromeBtn} px-3 ${showBoxes ? 'bg-white/25' : ''}`}
+                  onClick={() => setShowBoxes(!showBoxes)}
+                  aria-pressed={showBoxes}
+                  aria-label="Plant boxes"
+                  title={`${showBoxes ? 'Hide' : 'Show'} the plant boxes (b)`}
                 >
                   <IconBoxes />
-                  <span className="hidden sm:inline">{BOX_LABEL[boxMode]}</span>
+                  {showBoxes ? 'Hide boxes' : 'Show boxes'}
                 </button>
               )}
               {immichHref && (
@@ -424,10 +456,10 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                   <button
                     type="button"
                     className="text-accent hover:underline"
-                    onClick={() => leaveTo(() => {
+                    onClick={() => {
                       showOnMap(data.latitude!, data.longitude!);
                       navigate('map');
-                    })}
+                    }}
                   >
                     Show on map
                   </button>
@@ -439,10 +471,7 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                     <button
                       key={g.cluster_id}
                       type="button"
-                      onClick={() => leaveTo(() => {
-                        setFilters({ group_by: 'cluster', cluster_id: g.cluster_id, page: 0 });
-                        navigate('browse-content');
-                      })}
+                      onClick={() => setFilters({ group_by: 'cluster', cluster_id: g.cluster_id, page: 0 }, 'browse-content')}
                       className="flex items-center gap-3 rounded-xl bg-bg-2 px-3.5 py-2.5 text-left transition-colors hover:bg-line2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       <span className="min-w-0 flex-1 truncate font-display text-[16px] font-semibold text-fg">{g.name === 'Mixed' ? 'Unnamed look-alikes' : g.name}</span>
@@ -502,38 +531,17 @@ export function AssetDetail({ assetId, siblings }: { assetId: string; siblings: 
                   {showAllPlants ? 'Show fewer' : `Show all ${rows.length}`}
                 </button>
               )}
-              {bboxCount > 0 && boxMode !== 'off' && (data.detections?.length ?? 0) > 0 && (
-                <p className="mt-2.5 mb-0 text-[12.5px] text-fg-2">Click a box on the photo to find that plant in other photos.</p>
-              )}
             </Section>
 
-            {similarDetectionId != null && (
-              <div id="viewer-similar" className="border-t border-line px-5 py-4">
-                <BboxNeighbors
-                  detectionId={similarDetectionId}
-                  onClose={() => setSimilarDetectionId(null)}
-                  onOpenAsset={openOther}
-                />
-              </div>
-            )}
-
-            {data.library_neighbors.length > 0 && (
-              <Section title="Similar photos">
-                <div className="grid grid-cols-4 gap-1.5">
-                  {data.library_neighbors.map(n => (
-                    <button
-                      key={n.asset_id}
-                      type="button"
-                      onClick={() => openOther(n.asset_id)}
-                      title={`${n.original_file_name ?? n.asset_id} · ${formatPct(n.similarity, 1)}`}
-                      className="group relative overflow-hidden rounded-md bg-bg-0 p-0"
-                    >
-                      <img src={thumbUrl(n.asset_id)} alt="" loading="lazy" className="aspect-square w-full object-cover transition-transform group-hover:scale-[1.03]" />
-                    </button>
-                  ))}
-                </div>
-              </Section>
-            )}
+            <SimilarPhotos
+              assetId={data.asset_id}
+              initial={data.library_neighbors}
+              boxes={bboxCount > 0 ? boxes : []}
+              names={names}
+              selected={similarTo}
+              onSelect={setSimilarTo}
+              onOpen={openSimilar}
+            />
 
             {knnStatus?.index_built && (
               <Section

@@ -370,9 +370,6 @@
   /* Modal toggle row — label-wrapped checkbox for the "Show non-plants"
      opt-in. Mirrors modal-chip spacing so it sits naturally under the
      chip groups in the filter modal. */
-  .modal-toggle-row       { @apply flex items-center gap-3 px-3 py-2 rounded-lg border border-line bg-bg-2 hover:border-[#3a3a3a] transition-colors cursor-pointer select-none; }
-  .modal-toggle-checkbox  { @apply w-4 h-4 accent-accent cursor-pointer; }
-  .modal-toggle-text      { @apply text-xs font-medium text-fg-1; }
 
   /* Run page — outer container per the mock: max-w-3xl centered with
      vertical stack of cards. */

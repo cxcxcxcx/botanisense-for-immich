@@ -3,7 +3,7 @@
 import { useEffect, useState, type Ref } from 'react';
 import { getPlantProfile } from '../api/endpoints';
 import type { BboxClusterItemsResponse, FramedPhoto, PlantProfile } from '../api/types';
-import { useApp } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
 import { framed, framePosition, isGenusName } from '../lib/photo';
 import { thumbUrl } from '../lib/thumb';
 import { Modal } from './Modal';
@@ -21,7 +21,7 @@ export function plantTitle(name: string): string {
 }
 
 export function PlantHeader({ clusterId, meta, titleRef }: Props) {
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const [profile, setProfile] = useState<PlantProfile | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
 
@@ -66,7 +66,7 @@ export function PlantHeader({ clusterId, meta, titleRef }: Props) {
                   key={c.asset_id}
                   type="button"
                   aria-label={`Open photo ${i + 1}`}
-                  onClick={() => dispatch({ type: 'OPEN_MODAL', assetId: c.asset_id, siblings: ids })}
+                  onClick={() => viewer.open(c.asset_id, ids)}
                   className={`group relative overflow-hidden bg-bg-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${span}`}
                 >
                   <img

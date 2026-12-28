@@ -1,31 +1,28 @@
 // Minimal hash-route hook. We don't need a full router — three views
 // (browse-list / browse-content / run) — and we want the back/forward
-// buttons to work naturally. `window.location.hash` is browser-native,
-// fires `hashchange` for free, and shares the same history entry
-// lifecycle as the filter query string.
+// buttons to work naturally. The history itself is written by lib/nav:
+// one entry per user action, page and filters together.
 //
 //   #browse            → list of clusters / species / genus / family
 //                        (filter cards, full-height)
-//   #browse/content    → photo grid for the currently active filter
-//                        (a cluster/taxon was selected on the list)
+//   #browse/content    → photo grid: one plant, one map place, or every
+//                        photo when no filter is set (the Photos tab)
 //   #map               → geotagged photos grouped into places on an
 //                        OpenStreetMap view
 //   #run               → params + status + logs (pipeline)
 
 import { useEffect, useState } from 'react';
 import { BOTANISENSE_ENABLED } from '../lib/features';
+import { backIf, onUrlChange, pushUrl, withPhoto } from '../lib/nav';
 
 export type View = 'browse-list' | 'browse-content' | 'map' | 'run' | 'botanisense';
 
-export type BrowseTab = 'browse-list' | 'browse-content';
-
 /**
  * Parse the hash into a structured view.
- * `#browse/content` → 'browse-content'
  * `#browse`         → 'browse-list'
  * `#map`            → 'map'
  * `#run`            → 'run'
- * anything else     → 'browse-list' (default)
+ * anything else     → 'browse-content' (default: the Photos tab)
  */
 export function parseHashRoute(hash: string = window.location.hash): View {
   const h = hash.replace(/^#/, '').trim();
@@ -34,42 +31,28 @@ export function parseHashRoute(hash: string = window.location.hash): View {
   // #botanisense = diary shelf, #botanisense/<tagId> = one diary,
   // #botanisense/all = every entry (the page reads the sub-path itself).
   if (BOTANISENSE_ENABLED && (h === 'botanisense' || h.startsWith('botanisense/'))) return 'botanisense';
-  if (h === 'browse/content' || h === 'browse/content/') return 'browse-content';
-  return 'browse-list';
-}
-
-/** Top-level view for the header tab strip. */
-export function topLevel(view: View): BrowseTab | 'map' | 'run' | 'botanisense' {
-  if (view === 'run') return 'run';
-  if (view === 'map') return 'map';
-  if (view === 'botanisense') return 'botanisense';
-  return 'browse-list';
+  if (h === 'browse' || h === 'browse/') return 'browse-list';
+  return 'browse-content';
 }
 
 export function useRoute(): View {
   const [view, setView] = useState<View>(() => parseHashRoute());
-  useEffect(() => {
-    const onHash = () => setView(parseHashRoute());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  useEffect(() => onUrlChange(() => setView(parseHashRoute())), []);
   return view;
 }
 
-export function navigate(view: View): void {
-  if (parseHashRoute() === view) return;
-  const next = view === 'browse-list' ? '#browse'
-             : view === 'browse-content' ? '#browse/content'
-             : view === 'map' ? '#map'
-             : view === 'botanisense' ? '#botanisense'
-             : '#run';
-  // Setting hash fires hashchange synchronously; useRoute picks it up.
-  window.location.hash = next;
+export function hashFor(view: View): string {
+  return view === 'browse-list' ? '#browse'
+       : view === 'browse-content' ? '#browse/content'
+       : `#${view}`;
 }
 
-/**
- * Convenience navigation from the plant list → photo grid step.
- * Used by the back-to-filters button too.
- */
-export function goToBrowseList(): void { navigate('browse-list'); }
-export function goToBrowseContent(): void { navigate('browse-content'); }
+/** Another page, filters unchanged. Closes an open photo. */
+export function navigate(view: View): void {
+  pushUrl(withPhoto(window.location.search, null), hashFor(view));
+}
+
+/** For "up" buttons: Back if the page was opened from `view`, else `fallback`. */
+export function goUp(view: View, fallback: () => void): void {
+  backIf(hash => parseHashRoute(hash) === view, fallback);
+}

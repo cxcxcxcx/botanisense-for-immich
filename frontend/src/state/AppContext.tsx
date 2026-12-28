@@ -84,8 +84,7 @@ export interface ModalState {
   kind: 'asset' | null;
   assetId: string | null;
   /** The list the photo was opened from (grid order), for prev/next in the
-   *  viewer. Kept while stepping through it; dropped when a photo outside
-   *  it is opened (e.g. a "similar" thumbnail). */
+   *  viewer. A similar photo opens with the similar ones as its list. */
   siblings: string[] | null;
 }
 
@@ -148,7 +147,8 @@ export interface AppState {
 
 export type Action =
   | { type: 'SET_FILTERS'; patch: Partial<Filters> }
-  | { type: 'OPEN_MODAL'; assetId: string; siblings?: string[] }
+  /** Without `siblings` the current list stays (stepping through it). */
+  | { type: 'OPEN_MODAL'; assetId: string; siblings?: string[] | null }
   /** The list behind the open viewer grew (more of the grid loaded). */
   | { type: 'SET_SIBLINGS'; siblings: string[] }
   | { type: 'CLOSE_MODAL' }
@@ -231,12 +231,13 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'OPEN_MODAL': {
       const prev = state.modal.siblings;
-      const siblings = action.siblings ?? (prev?.includes(action.assetId) ? prev : null);
+      const siblings = action.siblings !== undefined ? action.siblings : prev?.includes(action.assetId) ? prev : null;
       return { ...state, modal: { open: true, kind: 'asset', assetId: action.assetId, siblings } };
     }
     case 'SET_SIBLINGS':
       return state.modal.open ? { ...state, modal: { ...state.modal, siblings: action.siblings } } : state;
     case 'CLOSE_MODAL':
+      if (!state.modal.open) return state;
       return { ...state, modal: { open: false, kind: null, assetId: null, siblings: null } };
     case 'OPEN_JOB':
       return {

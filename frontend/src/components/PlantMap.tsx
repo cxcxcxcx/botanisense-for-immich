@@ -6,7 +6,7 @@ import { CircleMarker, TileLayer, useMap } from 'react-leaflet';
 import type { Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { MapCluster, PlantProfile } from '../api/types';
-import { useApp } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
 import { selectPlaces, type Bubble } from '../lib/mapBubbles';
 import { homePoints } from './LocationMapView';
 import { PhotoMarkers } from './PhotoMarkers';
@@ -70,7 +70,7 @@ export function PlantMiniMap({ points, onOpen }: { points: Point[]; onOpen: () =
 }
 
 export function PlantMap({ points }: { points: Point[] }) {
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const mapRef = useRef<LeafletMap | null>(null);
   const at = useMemo(() => points.map(p => [p.lat, p.lng] as [number, number]), [points]);
   const home = useMemo(() => homePoints(at, at.map(() => 1)), [at]);
@@ -88,7 +88,7 @@ export function PlantMap({ points }: { points: Point[] }) {
       return;
     }
     const ids = [...b.places].sort((x, y) => (y.start ?? '').localeCompare(x.start ?? '')).map(p => p.id);
-    dispatch({ type: 'OPEN_MODAL', assetId: b.places[0]!.id, siblings: ids });
+    viewer.open(b.places[0]!.id, ids);
   };
   return (
     <div className="relative isolate h-[min(74vh,780px)] overflow-hidden rounded-xl bg-bg-2">

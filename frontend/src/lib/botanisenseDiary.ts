@@ -47,7 +47,7 @@ export type ImportOutcome =
   | { kind: 'skipped-person'; assetId: string };
 
 /** Upload one library photo with its local results (never runs Gemini).
- *  Photos with people are skipped, as the Browse "Send" action does. */
+ *  Photos with people are skipped, as the photo grid "Send" action does. */
 export async function importAssetToBotanisense(
   user: User,
   assetId: string,

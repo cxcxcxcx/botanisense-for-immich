@@ -129,8 +129,7 @@ export function PlantSearch() {
 
   const go = (h: Hit) => {
     setOpen(false);
-    setFilters(h.filters);
-    navigate('browse-content');
+    setFilters(h.filters, 'browse-content');
     window.scrollTo(0, 0);
   };
 

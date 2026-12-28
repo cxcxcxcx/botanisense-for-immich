@@ -23,7 +23,9 @@ import {
   getResults,
 } from '../api/endpoints';
 import type { LocationGuessStats, MapClustersResponse, ResultRow } from '../api/types';
-import { useApp, useModal, type Filters } from '../state/AppContext';
+import { useModal, type Filters } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
+import { useCloseWatcher } from '../hooks/useCloseWatcher';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import { navigate } from '../hooks/useRoute';
 import { thumbUrl } from '../lib/thumb';
@@ -277,6 +279,7 @@ export function LocationMapView({ scope, variant = 'page', onOpenInGrid }: Locat
     setSelected(s);
   };
 
+  useCloseWatcher(page && selected != null && !modal.open, () => setSelected(null));
   // Escape closes the place panel (the photo viewer on top handles its own).
   useEffect(() => {
     if (!selected || !page || modal.open) return;
@@ -306,8 +309,7 @@ export function LocationMapView({ scope, variant = 'page', onOpenInGrid }: Locat
       cluster_id: undefined, supergroup: undefined, species: undefined, genus: undefined, family: undefined,
       has_person: undefined, plantae: undefined, include_non_plants: false,
       ...patch,
-    });
-    navigate('browse-content');
+    }, 'browse-content');
   };
 
   const regroup = () => {
@@ -490,7 +492,7 @@ function PlacePanel({ place, facets, guessed, showPlants, panelRef, onSeeAll, on
   onSeeAll: () => void;
   onClose: () => void;
 }) {
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const setFilters = useUrlFilters();
   const [rows, setRows] = useState<ResultRow[] | null>(null);
   const [total, setTotal] = useState(place.count);
@@ -554,8 +556,7 @@ function PlacePanel({ place, facets, guessed, showPlants, panelRef, onSeeAll, on
               className={`chip shrink-0 ${i > 7 ? 'sm:hidden' : ''}`}
               title={`${p.count.toLocaleString()} of these photos. Open all photos of ${p.name}.`}
               onClick={() => {
-                setFilters({ group_by: 'cluster', cluster_id: p.cluster_id, page: 0 });
-                navigate('browse-content');
+                setFilters({ group_by: 'cluster', cluster_id: p.cluster_id, page: 0 }, 'browse-content');
               }}
             >
               {p.name} <span className="chip-count">{p.count.toLocaleString()}</span>
@@ -577,7 +578,7 @@ function PlacePanel({ place, facets, guessed, showPlants, panelRef, onSeeAll, on
                   className={tile}
                   title={row.location_guessed ? 'Position estimated from photos taken around the same time' : undefined}
                   aria-label={`Open ${row.original_file_name}`}
-                  onClick={() => dispatch({ type: 'OPEN_MODAL', assetId: row.asset_id, siblings: ids })}
+                  onClick={() => viewer.open(row.asset_id, ids)}
                 >
                   <img src={thumbUrl(row.asset_id, 'thumbnail')} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]" />
                 </button>

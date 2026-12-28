@@ -1,12 +1,21 @@
 // URL ↔ filter state. The toolbar reads the current Filters via
-// useFilters(); setFilters() pushes to history (no scroll) and updates
+// useFilters(); setFilters() pushes one history entry and updates
 // localStorage for the persisted subset (group_by, sort, q).
 //
 // On mount the URL is parsed; popstate re-parses so browser back/forward
 // just works.
 
 import { useCallback } from 'react';
-import { useApp, DEFAULT_FILTERS, type Filters, type GroupBy, type SortMode } from '../state/AppContext';
+import { DEFAULT_FILTERS, type Filters, type GroupBy, type SortMode } from '../state/AppContext';
+import { pushUrl } from '../lib/nav';
+import { hashFor, type View } from './useRoute';
+
+/** Drops the open plant and map place; the other filters stay. */
+export const NO_SUBSET: Partial<Filters> = {
+  cluster_id: undefined, supergroup: undefined, species: undefined, genus: undefined, family: undefined,
+  near_lat: undefined, near_lng: undefined, near_radius: undefined,
+  place_id: undefined, place_granularity: undefined, place_min_photos: undefined, place_guessed: undefined,
+};
 
 const PERSIST_KEYS = ['group_by', 'sort', 'q'] as const;
 
@@ -154,16 +163,10 @@ export function initialFilters(): Filters {
   return fromUrl;
 }
 
+/** Returns setFilters(patch, view?): change filters, and optionally the page,
+ *  as one history entry. The URL is the source; App copies it into the state. */
 export function useUrlFilters() {
-  const { dispatch } = useApp();
-
-  const setFilters = useCallback((patch: Partial<Filters>) => {
-    dispatch({ type: 'SET_FILTERS', patch });
-    // Compute the next Filters (we can't read the reducer's result here
-    // without subscribing, so re-derive from a synthetic full object).
-    // The next render will pull fresh state from useFilters().
-    // We push the URL with a small optimistic merge: take the current
-    // window.location.search and apply the patch.
+  return useCallback((patch: Partial<Filters>, view?: View) => {
     const next = { ...parseUrlFilters(), ...patch };
     if (patch.group_by && patch.group_by !== parseUrlFilters().group_by) {
       // Keys explicitly present in the patch survive the switch (mirrors
@@ -206,13 +209,7 @@ export function useUrlFilters() {
       next.page = 0;
     }
     writePersisted(next);
-    const qs = buildUrl(next).slice(1); // strip leading '?'
-    const search = qs ? `?${qs}` : '';
-    // Preserve the route hash so filter changes inside #run / #browse
-    // don't reset the user's current view.
-    const hash = window.location.hash;
-    window.history.pushState(null, '', `${window.location.pathname}${search}${hash}`);
-  }, [dispatch]);
-
-  return setFilters;
+    // Without a view, stay on the current page (#run, #browse, ...).
+    pushUrl(buildUrl(next), view ? hashFor(view) : window.location.hash);
+  }, []);
 }

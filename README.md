@@ -190,8 +190,8 @@ tiles require outbound HTTPS from the *browser* (no API key, no account).
 The same component powers two deliberately different surfaces:
 
 - **Map tab (`#map`) — independent.** It ignores whatever cluster,
-  species or person filter the Browse tab happens to be on. The URL keeps
-  that state for Browse, but the map is global.
+  species or person filter the Plants or Photos tab happens to be on. The
+  URL keeps that state for them, but the map is global.
 - **Grid map button — scoped modal.** The map pin in a filtered photo
   grid opens the map as a modal for exactly those photos ("where are
   they?"). Closing it returns to the grid; opening a place from it keeps

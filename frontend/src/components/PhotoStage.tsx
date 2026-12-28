@@ -1,24 +1,23 @@
 // The photo in the viewer: wheel / double-click / pinch to zoom, drag to
-// pan, swipe to step or (down) to close. Plant boxes stay out of the way
-// until the pointer is over the photo, then can be clicked.
+// pan, swipe to step or (down) to close. Clicking a plant's box
+// looks for that plant in other photos; clicks elsewhere do nothing.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import type { Detection } from '../api/types';
-import { mergeDetectionsForDisplay } from '../lib/bbox';
+import type { DisplayDetection } from '../lib/bbox';
 import { thumbUrl } from '../lib/thumb';
 import { clampView, contain, FIT, zoomAt, type Size, type View } from '../lib/zoom';
-
-export type BoxMode = 'auto' | 'all' | 'off';
 
 interface Props {
   assetId: string;
   alt: string;
-  detections: Detection[];
-  /** Boxes that named a plant: shown whatever their detector score. */
-  highlightIds: number[];
-  boxMode: BoxMode;
+  boxes: DisplayDetection[];
+  /** Plant names by detection id. */
+  names: Map<number, string>;
+  showBoxes: boolean;
   /** Box to point out (its row in the panel is hovered). */
   activeId: number | null;
-  onBoxClick?: ((id: number) => void) | undefined;
+  /** Box whose similar photos are listed. */
+  selectedId: number | null;
+  onFind?: ((id: number) => void) | undefined;
   onPrev?: (() => void) | undefined;
   onNext?: (() => void) | undefined;
   onClose: () => void;
@@ -28,7 +27,7 @@ const TAP_PX = 6;
 const SWIPE_PX = 60;
 const EASE = 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)';
 
-export function PhotoStage({ assetId, alt, detections, highlightIds, boxMode, activeId, onBoxClick, onPrev, onNext, onClose }: Props) {
+export function PhotoStage({ assetId, alt, boxes, names, showBoxes, activeId, selectedId, onFind, onPrev, onNext, onClose }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Size>({ w: 0, h: 0 });
   const [natural, setNatural] = useState<Size | null>(null);
@@ -37,7 +36,6 @@ export function PhotoStage({ assetId, alt, detections, highlightIds, boxMode, ac
   const [view, setView] = useState<View>(FIT);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [animate, setAnimate] = useState(false);
-  const [tapped, setTapped] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const start = useRef<{ x: number; y: number; view: View; dist: number } | null>(null);
   const moved = useRef(false);
@@ -145,29 +143,19 @@ export function PhotoStage({ assetId, alt, detections, highlightIds, boxMode, ac
     setView(v => (v.s > 1 ? FIT : zoomAt(v, 2.5, at.x, at.y, photo, stage)));
   };
 
-  const boxes = useMemo(() => {
-    const always = new Set(highlightIds);
-    const min = boxMode === 'all' ? 0.25 : 0.5;
-    // Big ones first, so small boxes inside them stay clickable.
-    return mergeDetectionsForDisplay(detections.filter(d => always.has(d.id) || d.score >= min)).sort((a, b) => b.w * b.h - a.w * a.h);
-  }, [detections, highlightIds, boxMode]);
-
   const x = view.x + (drag?.x ?? 0);
   const y = view.y + (drag?.y ?? 0);
 
   return (
     <div
       ref={stageRef}
-      className="group/stage absolute inset-0 touch-none select-none overflow-hidden"
+      data-stage className="absolute inset-0 touch-none select-none overflow-hidden"
       style={{ cursor: view.s > 1 ? 'grab' : undefined }}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onDoubleClick={onDouble}
-      onClick={e => {
-        if (!moved.current && (e.nativeEvent as unknown as { pointerType?: string }).pointerType === 'touch') setTapped(t => !t);
-      }}
     >
       <div
         className="absolute top-1/2 left-1/2"
@@ -203,31 +191,51 @@ export function PhotoStage({ assetId, alt, detections, highlightIds, boxMode, ac
           onError={() => setFailed(true)}
           className={`absolute inset-0 h-full w-full ${sharp ? '' : 'opacity-0'}`}
         />
-        {photo && boxMode !== 'off' && boxes.map(d => {
-          const active = activeId != null && d.member_ids.includes(activeId);
-          const shown = boxMode === 'all' || tapped || active;
+        {photo && boxes.map(d => {
+          const has = (id: number | null) => id != null && d.member_ids.includes(id);
+          const active = has(activeId) || has(selectedId);
+          if (!showBoxes && !has(activeId)) return null;
+          const name = d.member_ids.map(id => names.get(id)).find(Boolean);
+          const wide = d.w * photo.w * view.s > 110;
           return (
             <button
               key={d.id}
               type="button"
               tabIndex={-1}
-              disabled={!onBoxClick}
-              title={onBoxClick ? `Find this ${d.label} in other photos` : undefined}
+              data-box={d.id}
+              disabled={!onFind}
+              aria-pressed={has(selectedId)}
+              title={onFind && `Find ${name ?? 'this plant'} in other photos`}
+              aria-label={`Find ${name ?? 'this plant'} in other photos`}
               onClick={() => {
-                if (!moved.current) onBoxClick?.(d.id);
+                if (!moved.current) onFind?.(d.id);
               }}
-              className={`absolute rounded-[3px] border-solid p-0 transition-[opacity,background-color,border-color] duration-150 enabled:cursor-pointer enabled:hover:border-white enabled:hover:bg-white/10 ${
-                active ? 'border-white bg-white/10' : 'border-white/60 bg-transparent'
-              } ${shown ? 'opacity-100' : 'opacity-0 [@media(hover:hover)]:group-hover/stage:opacity-100'}`}
+              className={`absolute rounded-[3px] border-solid p-0 text-left transition-[background-color,border-color] duration-150 enabled:cursor-pointer enabled:hover:border-white enabled:hover:bg-white/10 ${active ? 'border-white bg-white/15' : 'border-white/70 bg-transparent'}`}
               style={{
                 left: `${d.x * 100}%`,
                 top: `${d.y * 100}%`,
                 width: `${d.w * 100}%`,
                 height: `${d.h * 100}%`,
-                borderWidth: (active ? 2.5 : 1.5) / view.s,
+                borderWidth: (active ? 3 : 1.5) / view.s,
                 boxShadow: `0 0 ${3 / view.s}px rgba(0,0,0,0.5)`,
               }}
-            />
+            >
+              {onFind && (
+                <span
+                  // Same size on screen at any zoom.
+                  style={{ transform: `scale(${1 / view.s})` }}
+                  className={`absolute bottom-0 left-0 flex h-7 min-w-7 origin-bottom-left items-center justify-center gap-1 rounded-bl-[2px] rounded-tr-lg px-1.5 text-[12px] font-medium backdrop-blur ${
+                    active ? 'bg-white text-black' : 'bg-black/55 text-white'
+                  }`}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true" className="shrink-0">
+                    <circle cx="11" cy="11" r="7" />
+                    <line x1="21" y1="21" x2="16.2" y2="16.2" />
+                  </svg>
+                  {wide && name && <span className="truncate" style={{ maxWidth: d.w * photo.w * view.s - 40 }}>{name}</span>}
+                </span>
+              )}
+            </button>
           );
         })}
       </div>
@@ -238,7 +246,8 @@ export function PhotoStage({ assetId, alt, detections, highlightIds, boxMode, ac
         <button
           type="button"
           onPointerDown={e => e.stopPropagation()}
-          onClick={() => {
+          onClick={e => {
+            e.stopPropagation();
             setAnimate(true);
             setView(FIT);
           }}

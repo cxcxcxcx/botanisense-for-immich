@@ -1,29 +1,34 @@
 // FilterModal — bottom-sheet on mobile, centered card on `sm:` and up.
-// Triggered by the Filter button on Level 1 (browse list). Owns the
-// Plantae tier chips and the Person presence chips. Closing the modal
-// with Apply commits the in-memory state back to the URL filter store.
+// Opened by the Filter button above the photo grid: which photos to show,
+// and with or without people. Nothing changes until Apply.
 
 import { useEffect, useState } from 'react';
 import { useFilters } from '../state/AppContext';
 import { useUrlFilters } from '../hooks/useUrlFilters';
 import type { Filters } from '../state/AppContext';
+import { useCloseWatcher } from '../hooks/useCloseWatcher';
 
 interface Props {
   open: boolean;
   onClose: () => void;
 }
 
-const PLANTAE_OPTS: Array<{ v: Filters['plantae']; label: string; dotClass: string; title: string }> = [
-  { v: undefined,    label: 'all',        dotClass: 'bg-fg-2',       title: 'Show plants + uncertain (Plantae ≥ 0.35). Flip "Show non-plants" below to include non-plants.' },
-  { v: 'plant',      label: 'plants',     dotClass: 'tier-dot tier-dot-green',  title: 'Plantae ≥ 0.60' },
-  { v: 'uncertain',  label: 'uncertain',  dotClass: 'tier-dot tier-dot-yellow', title: 'Plantae 0.35–0.60' },
-  { v: 'non_plant',  label: 'non-plants', dotClass: 'tier-dot tier-dot-red',    title: 'Plantae < 0.35 (or unknown)' },
+// One choice in the dialog, two filters underneath (`plantae` picks a tier,
+// `include_non_plants` lifts the plants-only default).
+type Show = 'default' | 'everything' | NonNullable<Filters['plantae']>;
+const SHOW_OPTS: Array<{ v: Show; label: string; dotClass: string; title: string }> = [
+  { v: 'default',    label: 'Plants',              dotClass: 'bg-fg-2',                    title: 'Photos with a plant, including ones the model is not sure about' },
+  { v: 'plant',      label: 'Clear plants only',   dotClass: 'tier-dot tier-dot-green',    title: 'The model is at least 60% sure there is a plant' },
+  { v: 'uncertain',  label: 'Possible plants',     dotClass: 'tier-dot tier-dot-yellow',   title: 'The model is 35% to 60% sure there is a plant' },
+  { v: 'non_plant',  label: 'No plants',           dotClass: 'tier-dot tier-dot-red',      title: 'The model is less than 35% sure there is a plant' },
+  { v: 'everything', label: 'Everything scanned',  dotClass: 'bg-fg-2',                    title: 'Every scanned photo, with or without a plant' },
 ];
+const showOf = (f: Filters): Show => f.plantae ?? (f.include_non_plants ? 'everything' : 'default');
 
 const PERSON_OPTS: Array<{ v: Filters['has_person']; label: string; title: string }> = [
-  { v: undefined, label: 'any', title: 'Show all photos (scanned + unscanned)' },
-  { v: 1,          label: 'has', title: 'Show only photos with a person detected' },
-  { v: 0,          label: 'no',  title: 'Show only photos scanned and confirmed without a person' },
+  { v: undefined, label: 'Any',            title: 'With or without people' },
+  { v: 1,         label: 'With people',    title: 'Only photos where a person was found' },
+  { v: 0,         label: 'Without people', title: 'Only photos checked and found to have no person' },
 ];
 
 export function FilterModal({ open, onClose }: Props) {
@@ -33,35 +38,32 @@ export function FilterModal({ open, onClose }: Props) {
   // Local draft state — only committed on Apply. Lets the user tweak
   // multiple dimensions and review before committing, and makes
   // "Clear all" trivially revertible.
-  const [plantae, setPlantae] = useState<Filters['plantae']>(filters.plantae);
+  const [show, setShow] = useState<Show>(showOf(filters));
   const [hasPerson, setHasPerson] = useState<Filters['has_person']>(filters.has_person);
-  const [includeNonPlants, setIncludeNonPlants] = useState<boolean>(
-    Boolean(filters.include_non_plants),
-  );
 
   // Sync from outside whenever the modal opens (in case the URL
   // changed via back/forward or another component).
   useEffect(() => {
     if (open) {
-      setPlantae(filters.plantae);
+      setShow(showOf(filters));
       setHasPerson(filters.has_person);
-      setIncludeNonPlants(Boolean(filters.include_non_plants));
     }
-  }, [open, filters.plantae, filters.has_person, filters.include_non_plants]);
+  }, [open, filters]);
+
+  useCloseWatcher(open, onClose);
 
   if (!open) return null;
 
   const handleClearAll = () => {
-    setPlantae(undefined);
+    setShow('default');
     setHasPerson(undefined);
-    setIncludeNonPlants(false);
   };
 
   const handleApply = () => {
     setFilters({
-      plantae,
+      plantae: show === 'default' || show === 'everything' ? undefined : show,
       has_person: hasPerson,
-      include_non_plants: includeNonPlants || undefined,
+      include_non_plants: show === 'everything' || undefined,
       page: 0,
     });
     onClose();
@@ -78,7 +80,7 @@ export function FilterModal({ open, onClose }: Props) {
         <div className="filter-modal-header">
           <h3 className="filter-modal-title">
             <FilterIcon />
-            Advanced Filters
+            Filters
           </h3>
           <button
             type="button"
@@ -92,14 +94,14 @@ export function FilterModal({ open, onClose }: Props) {
 
         <div className="filter-modal-body">
           <div className="filter-modal-section">
-            <label className="filter-modal-section-label">Plants category</label>
+            <label className="filter-modal-section-label">Show</label>
             <div className="filter-modal-chips">
-              {PLANTAE_OPTS.map(opt => (
+              {SHOW_OPTS.map(opt => (
                 <button
                   key={opt.label}
                   type="button"
-                  onClick={() => setPlantae(opt.v)}
-                  className={plantae === opt.v ? 'modal-chip modal-chip-active' : 'modal-chip modal-chip-inactive'}
+                  onClick={() => setShow(opt.v)}
+                  className={show === opt.v ? 'modal-chip modal-chip-active' : 'modal-chip modal-chip-inactive'}
                   title={opt.title}
                 >
                   <span className={opt.dotClass} aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 9999 }} />
@@ -110,7 +112,7 @@ export function FilterModal({ open, onClose }: Props) {
           </div>
 
           <div className="filter-modal-section">
-            <label className="filter-modal-section-label">Person presence</label>
+            <label className="filter-modal-section-label">People</label>
             <div className="filter-modal-chips">
               {PERSON_OPTS.map(opt => (
                 <button
@@ -124,21 +126,6 @@ export function FilterModal({ open, onClose }: Props) {
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="filter-modal-section">
-            <label className="filter-modal-section-label">Non-plant visibility</label>
-            <label className="modal-toggle-row" title={includeNonPlants ? 'Non-plants ARE included — grid & counts reflect every photo.' : 'Non-plants are hidden — grid & counts only show Plantae ≥ 0.35 (the project-wide policy). Flip on to include every photo in the all-view.'}>
-              <input
-                type="checkbox"
-                checked={includeNonPlants}
-                onChange={(e) => setIncludeNonPlants(e.target.checked)}
-                className="modal-toggle-checkbox"
-              />
-              <span className="modal-toggle-text">
-                Show non-plants in All view
-              </span>
-            </label>
           </div>
         </div>
 
@@ -155,7 +142,7 @@ export function FilterModal({ open, onClose }: Props) {
             onClick={handleApply}
             className="filter-modal-apply"
           >
-            Apply Filters
+            Apply
           </button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 // One photo in a grid. At rest it is just the picture; the caption (name,
 // date, score) fades in on hover. Used by the photo grid and plant pages.
 import { useState, type ReactNode } from 'react';
-import { useApp } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
 import { useSelectable } from '../hooks/useSelectable';
 
 interface Props {
@@ -27,10 +27,10 @@ interface Props {
 }
 
 export function PhotoTile({ assetId, src, position, alt, siblings, viewerIds, stack, pos, label, caption, marker }: Props) {
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const [loaded, setLoaded] = useState(false);
   const list = viewerIds ?? siblings;
-  const open = () => dispatch({ type: 'OPEN_MODAL', assetId, ...(list ? { siblings: list } : {}) });
+  const open = () => viewer.open(assetId, list);
   const { selected, selecting, toggle, handlers } = useSelectable(assetId, siblings, open);
 
   return (

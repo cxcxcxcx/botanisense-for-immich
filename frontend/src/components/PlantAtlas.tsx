@@ -1,4 +1,4 @@
-// The Browse page's plant list: every plant group (or species / genus /
+// The Plants page's list: every plant group (or species / genus /
 // family) as a cover tile. Groups the model could not agree on a name for
 // ("Mixed") and photos in no group come last, under their own heading.
 import { useEffect, useMemo, useState } from 'react';
@@ -55,11 +55,9 @@ const isFeature = (i: number) => i < 60 && (i % 13 === 0 || i % 13 === 7);
 
 interface Props {
   onOpen: (f: Partial<Filters>) => void;
-  /** The photo grid with no plant picked. */
-  onOpenAll: () => void;
 }
 
-export function PlantAtlas({ onOpen, onOpenAll }: Props) {
+export function PlantAtlas({ onOpen }: Props) {
   const filters = useFilters();
   const setFilters = useUrlFilters();
   const push = useToasts();
@@ -217,9 +215,6 @@ export function PlantAtlas({ onOpen, onOpenAll }: Props) {
             Every plant
             {tiles && <span className="ml-2.5 font-sans text-[13px] font-normal text-fg-2">{named.length.toLocaleString()} {group?.noun ?? 'groups'}</span>}
           </h2>
-          <button type="button" onClick={onOpenAll} className="ml-auto text-[13.5px] font-medium text-accent hover:underline sm:ml-0">
-            See all photos
-          </button>
           <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
             <div className="seg" role="group" aria-label="Group by">
               {GROUPS.map(g => (

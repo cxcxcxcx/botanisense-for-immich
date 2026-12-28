@@ -1,10 +1,9 @@
-// Browse landing page: season + "around this day" on top, the full plant
+// Plants landing page: season + "around this day" on top, the full plant
 // list below. Remembers its scroll position, so Back returns to the tile
 // you came from.
 import { useLayoutEffect } from 'react';
 import { useFilters, type Filters } from '../state/AppContext';
 import { useUrlFilters } from '../hooks/useUrlFilters';
-import { navigate } from '../hooks/useRoute';
 import { HomeHighlights } from './HomeHighlights';
 import { PlantAtlas } from './PlantAtlas';
 
@@ -22,8 +21,7 @@ export function Home() {
   }, []);
 
   const open = (patch: Partial<Filters>) => {
-    setFilters(patch);
-    navigate('browse-content');
+    setFilters(patch, 'browse-content');
   };
 
   return (
@@ -33,10 +31,7 @@ export function Home() {
           onOpenPlant={id => open({ group_by: 'cluster', cluster_id: id, page: 0 })}
         />
       )}
-      <PlantAtlas
-        onOpen={open}
-        onOpenAll={() => open({ cluster_id: undefined, supergroup: undefined, species: undefined, genus: undefined, family: undefined, page: 0 })}
-      />
+      <PlantAtlas onOpen={open} />
     </>
   );
 }

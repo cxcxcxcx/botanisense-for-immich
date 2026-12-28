@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-// Single-key shortcuts for power users. `b` → Browse, `r` → Run / Sync,
+// Single-key shortcuts for power users. `b` → Plants, `p` → Photos,
 // `?` → open the shortcuts help modal. Multi-key chords (Ctrl+K etc.)
 // are deliberately not supported yet — single-key shortcuts cover the
 // two main views and help, and that's enough for the launch.

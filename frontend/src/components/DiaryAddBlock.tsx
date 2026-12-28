@@ -4,7 +4,7 @@
 //   default export  BotanisenseAssetActions — one line in the photo viewer:
 //                   which diaries hold the photo + "Add to diary".
 //   DiaryPickerDialog — the one place photos are uploaded / added to plant
-//                   diaries, shared by the viewer and the Browse selection bar.
+//                   diaries, shared by the viewer and the selection bar.
 //
 // Signed out, both degrade to a quiet pointer to the Diary page, where the
 // account is connected.
@@ -29,6 +29,7 @@ import {
 } from '../lib/botanisenseDiary';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useApp } from '../state/AppContext';
+import { pushUrl, withPhoto } from '../lib/nav';
 import { navigate } from '../hooks/useRoute';
 import { useToasts } from './ToastProvider';
 
@@ -137,8 +138,7 @@ export default function BotanisenseAssetActions({ assetId, detail }: { assetId: 
 
   // Leaving the viewer for the Diary page.
   const toDiary = (id?: string) => {
-    dispatch({ type: 'CLOSE_MODAL' });
-    if (id) window.location.hash = `botanisense/${encodeURIComponent(id)}`;
+    if (id) pushUrl(withPhoto(window.location.search, null), `#botanisense/${encodeURIComponent(id)}`);
     else navigate('botanisense');
   };
 
@@ -362,7 +362,6 @@ function DiaryPicker({ assetIds, detail, onClose, onDone }: Omit<DiaryPickerProp
             className="mt-4 rounded-md bg-accent-dark px-3.5 py-1.5 text-[13px] font-medium text-white hover:bg-accent-hover"
             onClick={() => {
               onClose();
-              dispatch({ type: 'CLOSE_MODAL' });
               navigate('botanisense');
             }}
           >

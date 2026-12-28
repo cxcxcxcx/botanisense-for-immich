@@ -7,7 +7,7 @@ import { APP_VERSION, BOTANISENSE_APP_URL, REPO_URL, bugReportUrl } from '../lib
 import { ConnectForm } from './ConnectForm';
 import { StatusPanel } from './StatusPanel';
 
-// Onboarding wizard shown on the browse-list view when the pipeline has
+// Onboarding wizard shown on the Photos and Plants pages when the pipeline has
 // not yet produced any data. Two steps — Connect → First run — with a
 // server-state-driven visibility rule:
 //
@@ -91,7 +91,7 @@ export function Welcome() {
         <h2 className="text-xl sm:text-2xl m-0 mb-3">Pipeline running</h2>
         <StatusPanel />
         <p className="text-fg-2 text-[11.5px] m-0 mt-3">
-          Results appear as the run commits them — the Browse grid fills
+          Results appear as the run commits them — the Photos tab fills
           in batch by batch, no need to wait for the whole run.
         </p>
       </section>
@@ -165,7 +165,7 @@ export function Welcome() {
             <strong>10 000</strong>
             {` `}matching photos from Immich and classify each one
             against the TreeOfLife-200M label set. After it finishes,
-            you'll land back here on the Browse view.
+            you'll land back here with your plant photos.
           </p>
           <button
             type="button"

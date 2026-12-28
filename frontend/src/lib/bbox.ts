@@ -7,6 +7,16 @@ export interface DisplayDetection extends Detection {
   group_count: number;
 }
 
+const NOT_PLANTS = new Set(['person', 'face', 'human', 'hand']);
+
+/** The boxes to draw on a photo: every plant that got a name, the surely
+ *  detected ones, or, failing both, whatever was detected. */
+export function plantBoxes(detections: Detection[], namedIds: number[]): DisplayDetection[] {
+  const plants = detections.filter(d => !NOT_PLANTS.has(d.label));
+  const sure = plants.filter(d => namedIds.includes(d.id) || d.score >= 0.4);
+  return mergeDetectionsForDisplay(sure.length > 0 ? sure : plants);
+}
+
 /** Plant-PART labels that may be merged when their boxes are adjacent:
  * several flower heads or leaves are usually one plant. Whole-plant
  * labels (plant/tree/succulent/…) are never merged — the trained

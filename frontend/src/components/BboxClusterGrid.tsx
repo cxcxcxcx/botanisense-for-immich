@@ -7,8 +7,8 @@ import { getBboxClusterItems, getClusterGroupItems, getClusterGroups } from '../
 import type { BboxClusterItem, BboxClusterItemsResponse, ClusterGroup } from '../api/types';
 import { useFilters } from '../state/AppContext';
 import { usePersistedState } from '../hooks/usePersistedState';
-import { useUrlFilters } from '../hooks/useUrlFilters';
-import { navigate } from '../hooks/useRoute';
+import { NO_SUBSET, useUrlFilters } from '../hooks/useUrlFilters';
+import { goUp } from '../hooks/useRoute';
 import { framePosition, unionBox } from '../lib/photo';
 import { thumbUrl } from '../lib/thumb';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
@@ -100,9 +100,7 @@ export function BboxClusterGrid() {
   const showScrubber = !!list.index && list.index.n > PAGE_SIZE * 2;
 
   const handleBack = () => {
-    if (isSuper) setFilters({ supergroup: undefined, page: 0 });
-    else setFilters({ cluster_id: undefined, page: 0 });
-    navigate('browse-list');
+    goUp('browse-list', () => setFilters({ ...NO_SUBSET, page: 0 }, 'browse-list'));
   };
 
   if (targetId == null) return null;

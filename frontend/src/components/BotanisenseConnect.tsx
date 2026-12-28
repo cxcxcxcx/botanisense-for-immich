@@ -193,7 +193,7 @@ export function BotanisenseAccountMenu({ user }: { user: User }) {
   const name = user.displayName || user.email || 'BotaniSense user';
   const initial = name.trim().charAt(0).toUpperCase() || '•';
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative shrink-0">
       <button
         type="button"
         onClick={() => setOpen(v => !v)}

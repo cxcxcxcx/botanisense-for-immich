@@ -11,6 +11,12 @@
 // element given to `containerRef`.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Pagination, ScrollIndex } from '../api/types';
+import { pageKey } from '../lib/nav';
+
+/** First visible card and its top edge, per history entry and list, so Back
+ *  returns to where the list was left. */
+const places = new Map<string, { pos: number; top: number }>();
+const HOLD_MS = 1500;
 
 export interface WindowPage<T, M> {
   items: T[];
@@ -92,6 +98,9 @@ export function useWindowedPages<T, M>({
   onErrorRef.current = onError;
   const insetRef = useRef(topInset);
   insetRef.current = topInset;
+  const listRef = useRef(listKey);
+  listRef.current = listKey;
+  const hold = useRef<(() => void) | null>(null);
   const state = useRef({ firstPage, lastPage, totalPages });
   state.current = { firstPage, lastPage, totalPages };
 
@@ -106,6 +115,30 @@ export function useWindowedPages<T, M>({
     return true;
   };
 
+  // What sits above the list (a plant's header) loads on its own time: keep
+  // the restored card in place until that settles or the user scrolls.
+  const holdAt = (a: { pos: number; top: number }) => {
+    hold.current?.();
+    const fix = () => {
+      const el = cardAt(a.pos);
+      const off = el ? el.getBoundingClientRect().top - a.top : 0;
+      if (Math.abs(off) > 1) window.scrollBy(0, off);
+    };
+    const ro = new ResizeObserver(fix);
+    ro.observe(document.body);
+    const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => {
+      ro.disconnect();
+      window.clearTimeout(timer);
+      inputs.forEach(n => window.removeEventListener(n, stop));
+      hold.current = null;
+    };
+    const timer = window.setTimeout(stop, HOLD_MS);
+    inputs.forEach(n => window.addEventListener(n, stop, { passive: true }));
+    hold.current = stop;
+  };
+  useEffect(() => () => hold.current?.(), []);
+
   const restart = useCallback(() => {
     const g = ++gen.current;
     busyRef.current = false;
@@ -114,16 +147,22 @@ export function useWindowedPages<T, M>({
     setError(null);
     setItems([]);
     setIndex(null);
-    setFirstPage(startPage);
-    setLastPage(startPage);
-    fetchRef.current(startPage, true)
+    const back = places.get(`${pageKey()}|${listRef.current}`);
+    const first = back ? Math.floor(back.pos / pageSize) : startPage;
+    setFirstPage(first);
+    setLastPage(first);
+    fetchRef.current(first, true)
       .then(r => {
         if (g !== gen.current) return;
+        if (back) {
+          anchor.current = back;
+          holdAt(back);
+        }
         setMeta(r.raw);
         setItems(r.items);
         setTotalPages(r.pagination.total_pages);
         setIndex(r.scroll_index ?? null);
-        setPosition(startPage * pageSize);
+        setPosition(back?.pos ?? first * pageSize);
       })
       .catch(e => {
         if (g !== gen.current) return;
@@ -259,7 +298,9 @@ export function useWindowedPages<T, M>({
         if (!kids || kids.length === 0) return;
         const i = firstBelow(kids, insetRef.current());
         const pos = i >= 0 ? Number((kids[i] as HTMLElement).dataset.pos) : NaN;
-        if (Number.isFinite(pos)) setPosition(pos);
+        if (!Number.isFinite(pos)) return;
+        setPosition(pos);
+        places.set(`${pageKey()}|${listRef.current}`, { pos, top: kids[i]!.getBoundingClientRect().top });
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });

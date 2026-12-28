@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { framed, framePosition, isGenusName, seasonLabel, unionBox } from './photo';
+import { framed, framePosition, isGenusName, libraryTitle, seasonLabel, unionBox } from './photo';
 
 describe('framePosition', () => {
   it('keeps the plant in view', () => {
@@ -34,4 +34,14 @@ it('isGenusName', () => {
   const genera = [{ genus: 'Acer' }, { genus: 'Cercis' }];
   expect(isGenusName('Acer & Cercis', genera)).toBe(true);
   expect(isGenusName('Garden tulip', genera)).toBe(false);
+});
+
+describe('libraryTitle', () => {
+  it('says what the filters let through', () => {
+    expect(libraryTitle({})).toBe('Plant photos');
+    expect(libraryTitle({ plantae: 'non_plant' })).toBe('Photos without plants');
+    expect(libraryTitle({ include_non_plants: true })).toBe('All scanned photos');
+    // A picked tier wins, as it does on the server.
+    expect(libraryTitle({ plantae: 'plant', include_non_plants: true })).toBe('Clear plant photos');
+  });
 });

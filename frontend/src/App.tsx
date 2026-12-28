@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { Header } from './components/Header';
 import { Home } from './components/Home';
 import { RunIntro } from './components/RunIntro';
@@ -20,8 +20,10 @@ import { SelectionActionBar } from './components/SelectionActionBar';
 import { ConnectionModal } from './components/ConnectionModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useApp, useFilters } from './state/AppContext';
-import { initialFilters, parseUrlFilters } from './hooks/useUrlFilters';
-import { useRoute, navigate } from './hooks/useRoute';
+import { buildUrl, initialFilters, NO_SUBSET, parseUrlFilters } from './hooks/useUrlFilters';
+import { hashFor, useRoute, navigate, parseHashRoute } from './hooks/useRoute';
+import { onUrlChange, photoInUrl, photoList, savedScroll, startHistory } from './lib/nav';
+import { usePageNav } from './hooks/usePageNav';
 import { getConfig } from './api/endpoints';
 import { BOTANISENSE_ENABLED } from './lib/features';
 
@@ -34,6 +36,7 @@ export function App() {
   const { dispatch } = useApp();
   const filters = useFilters();
   const view = useRoute();
+  const { page, goPlants, goPhotos } = usePageNav(view);
   // Hoisted to the App so the "Edit params" toggle sits in the
   // Pipeline card header (per the mock) instead of inside the form.
   // Default to open on first visit so the most consequential knob
@@ -44,7 +47,8 @@ export function App() {
   // Keyboard shortcuts — single keys for the two main views + help.
   // Disabled while typing in an input (handled by the hook itself).
   useKeyboardShortcuts([
-    { key: 'b', label: 'b', action: () => navigate('browse-list') },
+    { key: 'b', label: 'b', action: goPlants },
+    { key: 'p', label: 'p', action: goPhotos },
     { key: 'm', label: 'm', action: () => navigate('map') },
     { key: 'r', label: 'r', action: () => navigate('run') },
     ...(BOTANISENSE_ENABLED
@@ -59,21 +63,33 @@ export function App() {
     return stored === null ? true : stored === '1';
   });
 
-  // Whether the current URL filters narrow to a specific subset of
-  // assets. This is the trigger for switching from the list view
-  // (filter cards, full-height) to the content view (photo grid).
-  const hasActiveFilter =
-    filters.cluster_id != null ||
-    filters.supergroup != null ||
-    !!filters.species ||
-    !!filters.genus ||
-    !!filters.family ||
-    filters.near_lat != null;
-
-  // On mount, hydrate the reducer from URL (and fall back to localStorage).
+  // The URL is the source of truth: every change of it (our own, Back,
+  // Forward) is copied into the state, filters and open photo alike.
   useEffect(() => {
-    dispatch({ type: 'SET_FILTERS', patch: initialFilters() });
+    const sync = () => {
+      // The URL leaves out filters that are off, so switch them off here.
+      const off = { ...NO_SUBSET, has_person: undefined, plantae: undefined, include_non_plants: undefined };
+      dispatch({ type: 'SET_FILTERS', patch: { ...off, ...parseUrlFilters() } });
+      const photo = photoInUrl();
+      if (photo) dispatch({ type: 'OPEN_MODAL', assetId: photo, siblings: photoList() });
+      else dispatch({ type: 'CLOSE_MODAL' });
+    };
+    const off = onUrlChange(sync);
+    // First load: saved filters fill in for a bare address, and a link to a
+    // plant always shows its photos.
+    const first = initialFilters();
+    const picked = first.cluster_id ?? first.supergroup ?? first.species ?? first.genus ?? first.family ?? first.near_lat;
+    const view = parseHashRoute();
+    const keep = view === 'botanisense';
+    const hash = keep ? window.location.hash : hashFor(view === 'browse-list' && picked != null ? 'browse-content' : view);
+    startHistory(buildUrl(first) + hash);
+    sync();
+    return off;
   }, [dispatch]);
+
+  useLayoutEffect(() => {
+    if (view === 'run' || view === 'botanisense') window.scrollTo(0, savedScroll());
+  }, [view]);
 
   // Fetch the non-secret config once (connection form prefill + the
   // env-pinned notice); refreshed after the connection form saves.
@@ -84,46 +100,6 @@ export function App() {
       .catch(() => { /* form falls back to an empty prefill */ });
     return () => { cancelled = true; };
   }, [dispatch]);
-
-  // Back/forward navigation: re-parse the URL. Both popstate (history
-  // navigation) and hashchange (route changes) trigger this; on a
-  // hash-only change the diff is a no-op for filters, which is fine.
-  useEffect(() => {
-    const onChange = () => {
-      dispatch({ type: 'SET_FILTERS', patch: { ...parseUrlFilters() } });
-    };
-    window.addEventListener('popstate', onChange);
-    window.addEventListener('hashchange', onChange);
-    return () => {
-      window.removeEventListener('popstate', onChange);
-      window.removeEventListener('hashchange', onChange);
-    };
-  }, [dispatch]);
-
-  // Ensure a stable hash on first load so back/forward always works
-  // and the URL bar shows the current view.
-  useEffect(() => {
-    const h = window.location.hash.replace(/^#/, '').trim();
-    if (h !== 'browse' && h !== 'browse/content' && h !== 'map' && h !== 'run' && !(BOTANISENSE_ENABLED && h === 'botanisense')) {
-      window.location.hash = '#browse';
-    }
-  }, []);
-
-  // Keep the route aligned with the filter state.
-  //   - filter becomes active while on the list view → jump to content
-  //     (so deep-links like ?cluster_id=2 land on the photo grid).
-  //   - filter is cleared while on content view → STAY on content.
-  //     The user navigated there explicitly (clicked "All" or a card),
-  //     and the breadcrumb "back" link is the canonical way to leave
-  //     the content view. Auto-jumping back here would override that
-  //     and leave the "All" card click stranded on the filter cards.
-  useEffect(() => {
-    const h = window.location.hash.replace(/^#/, '').trim();
-    if (hasActiveFilter && h === 'browse') {
-      navigate('browse-content');
-    }
-  }, [hasActiveFilter]);
-
 
   return (
     <>
@@ -189,7 +165,10 @@ export function App() {
           (filters.group_by === 'supergroup' && filters.supergroup != null) ? (
             <BboxClusterGrid />
           ) : (
-            <Grid />
+            <>
+              {page === 'photos' && <Welcome />}
+              <Grid />
+            </>
           )
         ) : (
           <>

@@ -1,5 +1,5 @@
-import { navigate, topLevel, type View } from '../hooks/useRoute';
-import { useApp } from '../state/AppContext';
+import { navigate, type View } from '../hooks/useRoute';
+import { usePageNav, type Page } from '../hooks/usePageNav';
 import { getHealth } from '../api/endpoints';
 import type { HealthEngine } from '../api/types';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -35,20 +35,7 @@ interface Props {
 }
 
 export function Header({ view }: Props) {
-  // Both browse-list and browse-content share the "Browse" tab.
-  const active = topLevel(view);
-  // Clicking "Browse" while a filter is active should land on the
-  // photo grid (browse-content) rather than the empty Level-1
-  // toolbar. See the comment in App.tsx for the matching useEffect.
-  const { state } = useApp();
-  const hasActiveFilter =
-    state.filters.cluster_id != null ||
-    state.filters.supergroup != null ||
-    !!state.filters.species ||
-    !!state.filters.genus ||
-    !!state.filters.family ||
-    state.filters.near_lat != null;
-  const browseTarget: View = hasActiveFilter ? 'browse-content' : 'browse-list';
+  const { page, goPlants, goPhotos } = usePageNav(view);
 
   // Light/dark theme toggle. Initial value mirrors the inline
   // bootstrap script in index.html — same precedence: localStorage >
@@ -95,8 +82,9 @@ export function Header({ view }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  const tabs: { id: ReturnType<typeof topLevel>; label: string; icon: ReactNode; go: () => void }[] = [
-    { id: 'browse-list', label: 'Browse', icon: <BrowseIcon />, go: () => navigate(browseTarget) },
+  const tabs: { id: Page; label: string; icon: ReactNode; go: () => void }[] = [
+    { id: 'photos', label: 'Photos', icon: <PhotosIcon />, go: goPhotos },
+    { id: 'plants', label: 'Plants', icon: <PlantsIcon />, go: goPlants },
     { id: 'map', label: 'Map', icon: <MapIcon />, go: () => navigate('map') },
     ...(BOTANISENSE_ENABLED
       ? [{ id: 'botanisense' as const, label: 'Diary', icon: <DiaryIcon />, go: () => navigate('botanisense') }]
@@ -108,7 +96,7 @@ export function Header({ view }: Props) {
   return (
     <>
       <header ref={headerRef} className="sticky top-0 z-50 flex h-14 items-center gap-2 bg-bg/90 px-3 backdrop-blur-md sm:gap-4 sm:px-6">
-        <a href="#browse" className="flex min-w-0 shrink-0 items-center gap-2.5 text-inherit no-underline" title="BotaniSense for Immich — home">
+        <a href="#browse/content" onClick={e => { e.preventDefault(); goPhotos(); }} className="flex min-w-0 shrink-0 items-center gap-2.5 text-inherit no-underline" title="BotaniSense for Immich — home">
           <BrandMark size={32} />
           <span className="flex flex-col justify-center leading-none">
             <span className="wordmark">BotaniSense</span>
@@ -122,9 +110,9 @@ export function Header({ view }: Props) {
               key={t.id}
               type="button"
               onClick={t.go}
-              aria-current={active === t.id ? 'page' : undefined}
+              aria-current={page === t.id ? 'page' : undefined}
               className={`rounded-full px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
-                active === t.id ? 'bg-accent/15 text-accent' : 'text-fg-1 hover:text-fg'
+                page === t.id ? 'bg-accent/15 text-accent' : 'text-fg-1 hover:text-fg'
               }`}
             >
               {t.label}
@@ -168,8 +156,8 @@ export function Header({ view }: Props) {
             key={t.id}
             type="button"
             onClick={t.go}
-            aria-current={active === t.id ? 'page' : undefined}
-            className={`flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium ${active === t.id ? 'text-accent' : 'text-fg-1'}`}
+            aria-current={page === t.id ? 'page' : undefined}
+            className={`flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium ${page === t.id ? 'text-accent' : 'text-fg-1'}`}
           >
             <span className="[&>svg]:h-[21px] [&>svg]:w-[21px]">{t.icon}</span>
             {t.label}
@@ -269,7 +257,18 @@ function InfoIcon() {
   );
 }
 
-function BrowseIcon() {
+function PlantsIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 21V11" />
+      <path d="M12 13c0-4-3-6.5-8-6.5C4 11 7 13 12 13z" />
+      <path d="M12 11c0-4.5 3-7.5 8-7.5C20 8.5 17 11 12 11z" />
+      <path d="M7 21h10" />
+    </svg>
+  );
+}
+
+function PhotosIcon() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />

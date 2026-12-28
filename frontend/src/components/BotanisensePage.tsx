@@ -4,7 +4,7 @@
 //
 // Routes: #botanisense (shelf), #botanisense/<tagId> (one diary),
 // #botanisense/all (every entry). Only in BotaniSense-enabled builds.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { botanisenseAuth, botanisenseDb, botanisenseImageUrl } from '../lib/botanisense';
@@ -17,7 +17,8 @@ import {
   type DiaryLink,
   type DiarySimilarResponse,
 } from '../api/botanisenseLocal';
-import { useApp } from '../state/AppContext';
+import { useViewer } from '../hooks/useViewer';
+import { onUrlChange, pushUrl, savedScroll, withPhoto } from '../lib/nav';
 import { usePersistedState } from '../hooks/usePersistedState';
 import {
   addPhotosToPlantDiary,
@@ -81,8 +82,7 @@ function readDiaryRoute(): string | null {
 }
 
 function goDiary(id: string | null): void {
-  window.location.hash = id ? `botanisense/${encodeURIComponent(id)}` : 'botanisense';
-  window.scrollTo({ top: 0 });
+  pushUrl(withPhoto(window.location.search, null), id ? `#botanisense/${encodeURIComponent(id)}` : '#botanisense');
 }
 
 /** Focus a cover on the plant: object-position at the box centre. */
@@ -686,7 +686,7 @@ export function BotanisensePage() {
   const [tags, setTags] = useState<DiaryTag[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { dispatch } = useApp();
+  const viewer = useViewer();
   const [links, setLinks] = useState<Record<string, DiaryLink>>({});
   const [matchState, setMatchState] = useState<{ busy: boolean; error: string | null; verifier: string | null }>({
     busy: false,
@@ -719,13 +719,18 @@ export function BotanisensePage() {
     };
   }, []);
 
+  useLayoutEffect(() => window.scrollTo(0, savedScroll()), [diaryId]);
+
   useEffect(() => {
+    let last = readDiaryRoute();
     const onHash = () => {
-      setDiaryId(readDiaryRoute());
+      const id = readDiaryRoute();
+      if (id === last) return; // a photo opened or closed
+      last = id;
+      setDiaryId(id);
       setTab('entries');
     };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    return onUrlChange(onHash);
   }, []);
 
   useEffect(() => {
@@ -771,8 +776,7 @@ export function BotanisensePage() {
     };
   }, [user, photosToMatch]);
 
-  const openAsset = (assetId: string, siblings?: string[]) =>
-    dispatch({ type: 'OPEN_MODAL', assetId, siblings: siblings?.includes(assetId) ? siblings : undefined });
+  const openAsset = (assetId: string, siblings?: string[]) => viewer.open(assetId, siblings);
   const linkedCount = allDiaryPhotoIds.filter(id => links[id]?.status === 'matched').length;
 
   useEffect(() => {
@@ -855,12 +859,13 @@ export function BotanisensePage() {
   return (
     <section className="mx-auto max-w-[1240px] px-3 py-5 sm:px-6">
       {user && (
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-[20px] font-semibold text-fg">
+        // No wrapping: the account menu opens leftwards from the right edge.
+        <header className="mb-5 flex items-start justify-between gap-3 sm:items-center">
+          <div className="min-w-0 flex-1">
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[20px] font-semibold text-fg">
               {diaryId ? (
                 <>
-                  <button type="button" className="p-0 font-semibold text-fg-2 hover:text-fg" onClick={() => goDiary(null)}>
+                  <button type="button" className="shrink-0 p-0 font-semibold text-fg-2 hover:text-fg" onClick={() => goDiary(null)}>
                     Plant diary
                   </button>
                   <span className="text-fg-2" aria-hidden="true">/</span>

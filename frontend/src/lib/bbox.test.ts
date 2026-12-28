@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Detection } from '../api/types';
-import { mergeDetectionsForDisplay } from './bbox';
+import { mergeDetectionsForDisplay, plantBoxes } from './bbox';
 
 function det(
   id: number,
@@ -77,5 +77,16 @@ describe('mergeDetectionsForDisplay', () => {
     expect(out).toHaveLength(1);
     expect(out[0]!.group_count).toBe(3);
     expect(out[0]!.w).toBeCloseTo(0.34);
+  });
+});
+
+describe('plantBoxes', () => {
+  const d = (id: number, label: string, score: number, x = id / 10): Detection => ({ id, label, score, x, y: 0, w: 0.05, h: 0.05 });
+  it('keeps sure and named plants, never people', () => {
+    const got = plantBoxes([d(1, 'plant', 0.9), d(2, 'plant', 0.3), d(3, 'tree', 0.3), d(4, 'person', 0.9)], [3]);
+    expect(got.map(b => b.id).sort()).toEqual([1, 3]);
+  });
+  it('falls back to the weak ones when there is nothing better', () => {
+    expect(plantBoxes([d(1, 'plant', 0.28), d(2, 'hand', 0.9)], []).map(b => b.id)).toEqual([1]);
   });
 });

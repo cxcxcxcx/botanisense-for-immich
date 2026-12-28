@@ -4,8 +4,8 @@ import { getResults } from '../api/endpoints';
 import { ApiError } from '../api/client';
 import type { ResultRow, ResultsResponse } from '../api/types';
 import { useFilters, type SortMode } from '../state/AppContext';
-import { useUrlFilters } from '../hooks/useUrlFilters';
-import { navigate } from '../hooks/useRoute';
+import { NO_SUBSET, useUrlFilters } from '../hooks/useUrlFilters';
+import { goUp } from '../hooks/useRoute';
 import { Card } from './Card';
 import { ScrollScrubber } from './ScrollScrubber';
 import { useWindowedPages } from '../hooks/useWindowedPages';
@@ -15,6 +15,7 @@ import { Modal } from './Modal';
 import { useViewerPaging } from '../hooks/useViewerPaging';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
 import { useToasts } from './ToastProvider';
+import { libraryTitle } from '../lib/photo';
 
 const SORT_OPTIONS: { value: SortMode; label: string }[] = [
   { value: 'time',    label: 'Newest first' },
@@ -108,28 +109,17 @@ export function Grid() {
   // clear where the photos came from.
   const isPlace = filters.near_lat != null && filters.near_lng != null;
   const taxon = { species: filters.species, genus: filters.genus, family: filters.family }[filters.group_by as string];
-  const title = isPlace ? 'Photos from this place' : taxon ?? 'All photos';
+  // The Photos tab: a page of its own, with nothing to go back to.
+  const isAll = !isPlace && !taxon;
+  const title = isPlace ? 'Photos from this place' : taxon ?? libraryTitle(filters);
   const clearActiveFilter = () => {
     // Reached from the map → Back means "back to the map", not "back to
     // the cluster cards". The near triple is dropped either way.
     if (filters.near_lat != null) {
-      setFilters({
-        near_lat: undefined,
-        near_lng: undefined,
-        near_radius: undefined,
-        place_id: undefined,
-        place_granularity: undefined,
-        place_min_photos: undefined,
-        place_guessed: undefined,
-        page: 0,
-      });
-      navigate('map');
+      goUp('map', () => setFilters({ ...NO_SUBSET, page: 0 }, 'map'));
       return;
     }
-    if (filters.group_by === 'species') setFilters({ species: undefined, page: 0 });
-    else if (filters.group_by === 'genus') setFilters({ genus: undefined, page: 0 });
-    else if (filters.group_by === 'family') setFilters({ family: undefined, page: 0 });
-    navigate('browse-list');
+    goUp('browse-list', () => setFilters({ ...NO_SUBSET, page: 0 }, 'browse-list'));
   };
 
   const rowIds = useMemo(() => list.items.map(r => r.asset_id), [list.items]);
@@ -152,9 +142,16 @@ export function Grid() {
   useEffect(() => {
     if (topVisible && !list.busy && !list.loading) list.loadPrev();
   }, [topVisible, list.busy, list.loading, list.firstPage, list.loadPrev]);
+  // A new library: photos show up here while the first scan is running.
+  const waiting = isAll && !list.loading && !error && data?.pagination?.total === 0 && filters.plantae == null && filters.has_person == null;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setInterval(list.restart, 10_000);
+    return () => window.clearInterval(t);
+  }, [waiting, list.restart]);
   const showScrubber = !!list.index && list.index.n > filters.page_size * 2;
 
-  const filtersActive = filters.plantae != null || filters.has_person != null;
+  const filtersActive = filters.plantae != null || filters.has_person != null || !!filters.include_non_plants;
 
   const mapScope: MapScope = {
     cluster_id: filters.cluster_id,
@@ -170,15 +167,18 @@ export function Grid() {
   return (
     <div>
       <div className="back-bar">
-        <button type="button" onClick={clearActiveFilter} className="back-bar-back" title={isPlace ? 'Back to the map' : 'Back to all plants'}>
-          <BackArrowIcon />
-          <span className="hidden text-[13px] sm:inline">{isPlace ? 'Map' : 'Plants'}</span>
-        </button>
-        <div className="back-bar-title">
+        {isAll ? null : (
+          <button type="button" onClick={clearActiveFilter} className="back-bar-back" title={isPlace ? 'Back to the map' : 'Back to all plants'}>
+            <BackArrowIcon />
+            <span className="hidden text-[13px] sm:inline">{isPlace ? 'Map' : 'Plants'}</span>
+          </button>
+        )}
+        <div className={`back-bar-title ${isAll ? 'pl-1 text-left sm:pl-4' : ''}`}>
           <h1 className={`back-bar-name ${!isPlace && (filters.group_by === 'genus' || filters.group_by === 'species') && taxon ? 'italic' : ''}`}>{title}</h1>
           {data?.pagination?.total != null && (
             <p className="back-bar-count">
               {data.pagination.total.toLocaleString()} photo{data.pagination.total === 1 ? '' : 's'}
+              {filters.has_person === 1 ? ' with people' : filters.has_person === 0 ? ' without people' : ''}
             </p>
           )}
         </div>
@@ -254,12 +254,11 @@ export function Grid() {
               family: undefined,
               has_person: undefined,
               plantae: undefined,
+              include_non_plants: undefined,
               q: '',
               page: 0,
-            });
-            navigate('browse-list');
+            }, isAll ? undefined : 'browse-list');
           }}
-          onBackToAll={() => navigate('browse-list')}
         />
       ) : (
         <>
@@ -300,7 +299,7 @@ export function Grid() {
       <Modal
         open={mapOpen}
         onClose={() => setMapOpen(false)}
-        title={`Where ${taxon ?? 'your photos'} ${taxon ? 'was photographed' : 'were taken'}`}
+        title={taxon ? `Where ${taxon} was photographed` : 'Where these photos were taken'}
         wide
       >
         <LocationMapView
@@ -328,18 +327,15 @@ function BackArrowIcon() {
 // Empty-state block for the photo grid. Renders a context-aware
 // message: when filters are active, tells the user *which* filter is
 // hiding everything and offers a "Change filters" button. When no
-// filters are active (i.e. the DB is empty), falls back to a generic
-// "no photos" message and a back-to-all CTA.
+// filters are active (the DB is empty), says when photos will appear.
 function FilteredEmpty({
   filters,
   totalAll,
   onClearFilters,
-  onBackToAll,
 }: {
   filters: import('../state/AppContext').Filters;
   totalAll: number;
   onClearFilters: () => void;
-  onBackToAll: () => void;
 }) {
   const reasons: string[] = [];
   if (filters.cluster_id != null) reasons.push(`cluster #${filters.cluster_id}`);
@@ -348,31 +344,13 @@ function FilteredEmpty({
   if (filters.family) reasons.push(`family "${filters.family}"`);
   if (filters.has_person === 0) reasons.push('no people');
   if (filters.has_person === 1) reasons.push('with people');
-  if (filters.plantae === 'plant') reasons.push('Plantae only');
-  if (filters.plantae === 'non_plant') reasons.push('non-plants only');
-  if (filters.plantae === 'uncertain') reasons.push('uncertain plants only');
-  // Surface the all-view-only opt-in: when the user is on the bare
-  // "All" tier (no explicit plantae) and hasn't flipped the toggle
-  // on, the grid is scoped to plant-only and we should call that out
-  // so a "where did my non-plant photo go?" isn't a mystery.
-  if (filters.plantae == null && !filters.include_non_plants
-      && filters.cluster_id == null && !filters.species
-      && !filters.genus && !filters.family && !filters.q.trim()) {
-    reasons.push('non-plants hidden');
-  }
+  if (filters.plantae) reasons.push(libraryTitle(filters).toLowerCase());
   if (filters.q.trim()) reasons.push(`search "${filters.q.trim()}"`);
 
   if (reasons.length === 0) {
     return (
       <div className="p-10 text-center text-fg-1">
-        <p className="m-0">No photos in the library yet.</p>
-        <button
-          type="button"
-          className="mt-3 px-2.5 py-1 rounded border border-line2 bg-transparent text-fg text-sm hover:bg-bg-2 hover:border-accent"
-          onClick={onBackToAll}
-        >
-          Back to all
-        </button>
+        <p className="m-0">No plant photos yet. They appear here once a scan has found some.</p>
       </div>
     );
   }

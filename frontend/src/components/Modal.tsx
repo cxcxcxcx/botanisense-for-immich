@@ -29,7 +29,10 @@ export function Modal({ open, onClose, title, children, wide = false }: Props) {
     <dialog
       ref={ref}
       className={`${wide ? 'w-[min(96vw,1200px)] max-w-[min(96vw,1200px)]' : 'max-w-[min(92vw,900px)]'} max-h-[92vh] bg-bg-1 text-fg rounded-2xl border border-line p-0 shadow-2xl`}
-      onClose={onClose}
+      // A late event of an earlier close must not shut a reopened dialog.
+      onClose={e => {
+        if (!e.currentTarget.open) onClose();
+      }}
       onClick={e => {
         if (e.target === ref.current) onClose();
       }}

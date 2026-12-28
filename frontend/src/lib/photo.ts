@@ -61,3 +61,12 @@ export function isGenusName(name: string, genera: readonly { genus: string }[] |
   const known = new Set(genera.map(g => g.genus));
   return name.split(' & ').every(part => known.has(part));
 }
+
+/** Names the Photos grid after what its filters let through: by default only
+ *  photos with a plant in them, so never "all photos". */
+export function libraryTitle(f: { plantae?: 'plant' | 'non_plant' | 'uncertain' | undefined; include_non_plants?: boolean | undefined }): string {
+  if (f.plantae === 'plant') return 'Clear plant photos';
+  if (f.plantae === 'uncertain') return 'Possible plants';
+  if (f.plantae === 'non_plant') return 'Photos without plants';
+  return f.include_non_plants ? 'All scanned photos' : 'Plant photos';
+}
