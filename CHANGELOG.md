@@ -6,6 +6,14 @@ and the project does **not** follow Semantic Versioning until v1.0.
 
 ## Unreleased
 
+### Fixed
+
+- Leaving the Diary tab, or switching between diaries, broke the page with
+  "Something went wrong" in recent versions of Chrome, also without a
+  BotaniSense account.
+- A page left open across an upgrade now loads the new version by itself
+  instead of failing when Diary is opened.
+
 ## 0.3.0 — 2026-12-28
 
 A redesigned interface built around photos, and an optional plant diary.

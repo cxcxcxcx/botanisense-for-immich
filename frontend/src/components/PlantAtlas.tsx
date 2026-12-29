@@ -72,7 +72,9 @@ export function PlantAtlas({ onOpen }: Props) {
   const [failed, setFailed] = useState(false);
   const [refitting, setRefitting] = useState(false);
 
-  useEffect(() => setSort(readSort(by)), [by]);
+  useEffect(() => {
+    setSort(readSort(by));
+  }, [by]);
   const pickSort = (v: CardSort) => {
     setSort(v);
     localStorage.setItem(SORT_KEY(by), v);

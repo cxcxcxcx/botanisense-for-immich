@@ -719,7 +719,11 @@ export function BotanisensePage() {
     };
   }, []);
 
-  useLayoutEffect(() => window.scrollTo(0, savedScroll()), [diaryId]);
+  // Braces matter: newer Chrome returns a Promise from scrollTo, and React
+  // would call it as this effect's cleanup and crash the page.
+  useLayoutEffect(() => {
+    window.scrollTo(0, savedScroll());
+  }, [diaryId]);
 
   useEffect(() => {
     let last = readDiaryRoute();

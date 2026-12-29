@@ -158,4 +158,42 @@ test.describe('first-run journey', () => {
     await page.waitForLoadState('networkidle');
     expect(outside).toEqual([]);
   });
+
+  test('leaving the diary tab does not break the page', async ({ page }) => {
+    // Chrome 153 returns a Promise from scrollTo; older test browsers don't.
+    await page.addInitScript(() => {
+      const scrollTo = window.scrollTo.bind(window) as (...a: unknown[]) => void;
+      window.scrollTo = ((...a: unknown[]) => {
+        scrollTo(...a);
+        return Promise.resolve();
+      }) as typeof window.scrollTo;
+    });
+    const pageErrors: string[] = [];
+    page.on('pageerror', e => pageErrors.push(e.message));
+
+    await page.goto('/');
+    for (const other of ['Photos', 'Plants', 'Map', 'Run / Sync']) {
+      await openTab(page, 'Diary');
+      await expect(page.getByRole('button', { name: 'Connect BotaniSense' })).toBeVisible();
+      await openTab(page, other);
+      await expect(page.getByRole('button', { name: 'Connect BotaniSense' })).toHaveCount(0);
+      await expect(page.getByText('Something went wrong')).toHaveCount(0);
+    }
+    expect(pageErrors).toEqual([]);
+  });
+
+  test.describe('after an upgrade', () => {
+    // The service worker would fetch around page.route.
+    test.use({ serviceWorkers: 'block' });
+
+    test('a page from before an upgrade loads the new build', async ({ page }) => {
+      await page.goto('/');
+      let missing = true;
+      await page.route('**/assets/BotanisensePage-*.js', r =>
+        missing ? ((missing = false), r.fulfill({ status: 404 })) : r.continue());
+      await openTab(page, 'Diary');
+      await expect(page.getByRole('button', { name: 'Connect BotaniSense' })).toBeVisible();
+      expect(missing).toBe(false);
+    });
+  });
 });

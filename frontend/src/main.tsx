@@ -5,6 +5,21 @@ import { App } from './App';
 import { AppProvider } from './state/AppContext';
 import { ToastProvider } from './components/ToastProvider';
 
+// A page left open across an upgrade asks for files the new build no longer
+// has. Load the new build instead of failing; at most once a minute, so a
+// file that is really missing cannot cause a reload loop.
+window.addEventListener('vite:preloadError', event => {
+  const key = 'botanisense:reloaded-at';
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(key) ?? 0) < 60_000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    return;
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ToastProvider>
