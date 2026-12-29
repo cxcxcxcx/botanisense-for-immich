@@ -6,6 +6,8 @@ and the project does **not** follow Semantic Versioning until v1.0.
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-28
+
 ### Fixed
 
 - Leaving the Diary tab, or switching between diaries, broke the page with
