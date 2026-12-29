@@ -20,6 +20,11 @@ async function openFresh(page: Page): Promise<void> {
   ]);
 }
 
+/** The header's page links (phones get a second, hidden set). */
+async function openTab(page: Page, name: string): Promise<void> {
+  await page.getByRole('navigation', { name: 'Pages' }).first().getByText(name, { exact: true }).click();
+}
+
 test.describe('first-run journey', () => {
   test('boots unconfigured and shows the setup wizard', async ({
     page,
@@ -41,6 +46,8 @@ test.describe('first-run journey', () => {
     expect(health.db.ok).toBe(true);
     expect(health.immich.ok).toBe(false);
     expect(health.engine.id).toBe('teacher');
+    // Not being connected yet is the first step, not a problem.
+    await expect(page.getByText('Configuration problem')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 
@@ -96,13 +103,13 @@ test.describe('first-run journey', () => {
 
   test('navigates to the run page and persists the theme', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('tab', { name: 'Run / Sync' }).click();
+    await openTab(page, 'Run / Sync');
 
     await expect(
       page.getByRole('region', { name: 'Pipeline', exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole('button', { name: 'Run Pipeline' }),
+      page.getByRole('button', { name: 'Start a scan' }),
     ).toBeVisible();
 
     const html = page.locator('html');
@@ -123,16 +130,32 @@ test.describe('first-run journey', () => {
     page.on('pageerror', e => pageErrors.push(e.message));
 
     await page.goto('/');
-    await page.getByRole('tab', { name: 'Map' }).click();
+    await openTab(page, 'Map');
 
     await expect(
       page.getByRole('region', { name: 'Photo map' }),
     ).toBeVisible();
     // The empty DB has no geotagged assets, so the map must explain that
     // instead of rendering a blank tile sheet.
-    await expect(page.getByText('No geotagged photos')).toBeVisible({
+    await expect(page.getByText('No photos with a location')).toBeVisible({
       timeout: 10_000,
     });
     expect(pageErrors).toEqual([]);
+  });
+
+  test('diary tab contacts nobody before connecting', async ({ page, baseURL }) => {
+    const outside: string[] = [];
+    page.on('request', r => {
+      const u = new URL(r.url());
+      if (u.protocol.startsWith('http') && u.host !== new URL(baseURL!).host) outside.push(u.host);
+    });
+
+    await page.goto('/');
+    await openTab(page, 'Diary');
+    await expect(
+      page.getByRole('button', { name: 'Connect BotaniSense' }),
+    ).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(outside).toEqual([]);
   });
 });
