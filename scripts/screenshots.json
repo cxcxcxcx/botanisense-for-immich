@@ -27,7 +27,7 @@
           "wait": 2000
         },
         {
-          "eval": "document.querySelector('[aria-label=Plants]').scrollIntoView()"
+          "eval": "document.querySelector('[aria-label=Plants]').scrollIntoView(); window.scrollBy(0,-66)"
         },
         {
           "wait": 3000
