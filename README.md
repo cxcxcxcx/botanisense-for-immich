@@ -40,6 +40,7 @@ genus and family, and smart-album sync back to Immich. All of this runs
 on your own machine, without an account.
 
 More pictures: [botanisense.app/immich.html](https://botanisense.app/immich.html)
+· By [Xing Chen](https://chenxing.name)
 
 ---
 
