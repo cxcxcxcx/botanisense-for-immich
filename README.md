@@ -39,6 +39,8 @@ There is also a map of where you took them, search, browsing by species,
 genus and family, and smart-album sync back to Immich. All of this runs
 on your own machine, without an account.
 
+More pictures: [botanisense.app/immich.html](https://botanisense.app/immich.html)
+
 ---
 
 ## Quickstart

@@ -6,7 +6,7 @@ and the project does **not** follow Semantic Versioning until v1.0.
 
 ## Unreleased
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-28
 
 A redesigned interface built around photos, and an optional plant diary.
 
