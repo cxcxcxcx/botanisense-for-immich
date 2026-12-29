@@ -1,41 +1,126 @@
 {
-  "_comment": "Shots for scripts/screenshots.mjs; names match docs/images/. cluster_id values come from the box-cluster fit and change after a refit — look them up in /api/bbox-clusters (Common Sunflower; the crowded photo's cluster) before re-shooting. crowded-photo opens the asset detail of a succulent-collection shot by clicking its card (matched on file name). Keep people out of public screenshots: check every card in the frame. cluster-grid is cropped to the first row (height 482) because later rows of the sunflower cluster show people.",
+  "_comment": "Shots for scripts/screenshots.mjs; names match docs/images/. These are from the author's library: cluster ids change after a refit (look them up in /api/bbox-clusters) and the home page changes with the season. Before publishing, check every picture in the frame: no people, and no map near home. plant-page is cropped to one grid row because later rows show people; map is set to a botanical garden visited on a trip, zoomed in because a marker just north of it shows a person.",
   "shots": [
     {
-      "name": "browse-clusters",
-      "path": "/?group_by=cluster#browse",
+      "name": "home",
+      "path": "/#browse",
+      "height": 1030,
       "localStorage": {
-        "plantae-legend-dismissed": "1",
-        "botanisense:theme": "light"
-      }
-    },
-    {
-      "name": "cluster-grid",
-      "path": "/?cluster_id=27#browse/content",
-      "localStorage": {
-        "plantae-legend-dismissed": "1",
-        "botanisense:theme": "light"
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
       },
       "actions": [
         {
-          "wait": 4000
+          "wait": 3000
         }
-      ],
-      "height": 482
+      ]
     },
     {
-      "name": "crowded-photo",
-      "path": "/?cluster_id=156#browse/content",
+      "name": "plants",
+      "path": "/#browse",
       "localStorage": {
-        "plantae-legend-dismissed": "1",
-        "botanisense:theme": "light"
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
       },
       "actions": [
         {
-          "click": "button[title*=\"20260822_082238.jpg\"]"
+          "wait": 2000
         },
         {
+          "eval": "document.querySelector('[aria-label=Plants]').scrollIntoView()"
+        },
+        {
+          "wait": 3000
+        }
+      ]
+    },
+    {
+      "name": "plant-page",
+      "path": "/?group_by=cluster&cluster_id=147#browse/content",
+      "height": 912,
+      "localStorage": {
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
+      },
+      "actions": [
+        {
+          "wait": 5000
+        }
+      ]
+    },
+    {
+      "name": "photo",
+      "path": "/?photo=bc1a194d-ac44-495e-a410-77385696d6ca#browse/content",
+      "localStorage": {
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
+      },
+      "actions": [
+        {
           "wait": 2500
+        },
+        {
+          "eval": "[...document.querySelectorAll('[data-box]')].find(b=>(b.textContent+b.getAttribute('aria-label')).includes('Pearl echeveria')).click()"
+        },
+        {
+          "wait": 3000
+        }
+      ]
+    },
+    {
+      "name": "map",
+      "path": "/#browse",
+      "localStorage": {
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
+      },
+      "actions": [
+        {
+          "wait": 1000
+        },
+        {
+          "eval": "sessionStorage.setItem('botanisense:map-view', JSON.stringify({lat:33.4605,lng:-111.944,zoom:17})); location.hash='#map'"
+        },
+        {
+          "wait": 5000
+        }
+      ]
+    },
+    {
+      "name": "phone-photo",
+      "path": "/?photo=bc1a194d-ac44-495e-a410-77385696d6ca#browse/content",
+      "width": 390,
+      "height": 844,
+      "scale": 2,
+      "localStorage": {
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
+      },
+      "actions": [
+        {
+          "wait": 2500
+        },
+        {
+          "eval": "[...document.querySelectorAll('[data-box]')].find(b=>(b.textContent+b.getAttribute('aria-label')).includes('Pearl echeveria')).click()"
+        },
+        {
+          "wait": 3000
+        }
+      ]
+    },
+    {
+      "name": "phone-home",
+      "path": "/#browse",
+      "width": 390,
+      "height": 844,
+      "scale": 2,
+      "localStorage": {
+        "botanisense:theme": "light",
+        "plantae-legend-dismissed": "1"
+      },
+      "actions": [
+        {
+          "wait": 3000
         }
       ]
     }

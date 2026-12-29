@@ -136,7 +136,7 @@ export function BotanisenseConnect() {
         </div>
       )}
       <p className="mt-5 mb-0 max-w-[52ch] text-[12.5px] leading-relaxed text-fg-1">
-        You sign in on botanisense.app; this instance never sees your password. Nothing is uploaded until you add a photo.
+        You sign in on botanisense.app; this instance never sees your password. Nothing is uploaded until you add a photo; then a copy of it goes to your account, with its date and location.
       </p>
       </div>
       <DiaryPreview />

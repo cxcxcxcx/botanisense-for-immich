@@ -6,6 +6,47 @@ and the project does **not** follow Semantic Versioning until v1.0.
 
 ## Unreleased
 
+## 0.3.0 — unreleased
+
+A redesigned interface built around photos, and an optional plant diary.
+
+### Added
+
+- **Photo viewer.** Photos open full screen with a filmstrip and an info
+  panel; arrow keys or a swipe step through the list. Every plant has a
+  box. Picking one lists the photos in the library that look like it,
+  then what it could be. "Show more" continues without a cut-off.
+- **Plant pages.** Each group opens with its best photos, a chart of
+  photos per month, a small map, and similar groups.
+- **Seasonal Plants page.** The plants you photograph most at this time of
+  year, and photos from around this day in earlier years.
+- **Photos tab,** now the first page: every plant photo, newest first,
+  with a scroll bar that jumps to any date.
+- **Plant diary (optional).** Connect a BotaniSense account to read your
+  diaries next to the library, find more photos of a diary's plant, and
+  add photos to a diary. Nothing is sent before you connect. The README
+  lists what is uploaded; `VITE_BOTANISENSE_ENABLED=0` builds without it.
+- **API:** `/api/home`, `/api/asset/{id}/similar`, and `offset` on
+  `/api/bbox/{id}/neighbors`.
+
+### Changed
+
+- The map opens on the area with the most photos instead of the whole
+  world.
+- A new layout for phones, with the tabs at the bottom.
+- The browser's Back button undoes one action at a time everywhere, and
+  the open photo is part of the address.
+- Photo details load in about 20 ms instead of 450 ms on a 20k-photo
+  library. The similarity vectors stay in memory for this (about 72 MB on
+  that library).
+- A new install no longer greets you with a red "Configuration problem".
+
+### Upgrading
+
+- No re-scan: an existing 0.2.x database is used as it is (new tables are
+  added on first start). From 0.1.0, read the 0.2.0 notes first.
+- Reload the page once after the upgrade if it still looks like the old one.
+
 ## 0.2.1 — 2026-11-28
 
 ### Fixed

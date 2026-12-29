@@ -3,9 +3,9 @@
 // lazily-imported modules (and their deps) are dropped from the bundle.
 
 // BotaniSense account integration: sign-in, the Diary tab and "Send to
-// BotaniSense". Off by default — the cloud side isn't ready for the
-// open-source release. Enable with VITE_BOTANISENSE_ENABLED=1 at build
-// time (Docker: `--build-arg VITE_BOTANISENSE_ENABLED=1`).
+// BotaniSense". On by default since 0.3.0; nothing is sent to BotaniSense
+// until the user connects an account. Build it out completely with
+// VITE_BOTANISENSE_ENABLED=0 (Docker: `--build-arg VITE_BOTANISENSE_ENABLED=0`).
 export const BOTANISENSE_ENABLED =
-  import.meta.env.VITE_BOTANISENSE_ENABLED === '1' ||
-  import.meta.env.VITE_BOTANISENSE_ENABLED === 'true';
+  import.meta.env.VITE_BOTANISENSE_ENABLED !== '0' &&
+  import.meta.env.VITE_BOTANISENSE_ENABLED !== 'false';

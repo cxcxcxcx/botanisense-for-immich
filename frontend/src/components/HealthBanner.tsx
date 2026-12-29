@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getHealth } from '../api/endpoints';
 import type { Health } from '../api/types';
 import { useApp, useConnectionModal } from '../state/AppContext';
+import { useRoute } from '../hooks/useRoute';
 
 // Top-of-page banner that surfaces blocking misconfigurations before
 // the user starts a 5-minute pipeline run. Fetched once on mount (not
@@ -13,9 +14,11 @@ import { useApp, useConnectionModal } from '../state/AppContext';
 //   - red:    Immich unreachable OR API key invalid (blockers — pipeline
 //             cannot run). Carries a "Fix connection" action opening the
 //             connection modal (same form as the Welcome wizard).
-//   - yellow: BioCLIP weights not yet downloaded (warning — the pipeline
-//             still works; KNN state is surfaced in its own section on
-//             the Run page rather than as a top-level highlight).
+//   - neutral: never connected yet. That is a first step, not a problem:
+//             nothing on the pages with the Welcome form, one line elsewhere.
+//   - neutral, Run page only: the plant model will be downloaded.
+
+const NOTE = 'm-3 rounded-xl bg-bg-2 px-4 py-3 text-[13.5px] text-fg';
 
 interface Blocker {
   text: string;
@@ -27,6 +30,7 @@ export function HealthBanner() {
   const [dismissed, setDismissed] = useState(false);
   const { dispatch } = useApp();
   const connectionModalOpen = useConnectionModal();
+  const view = useRoute();
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +42,18 @@ export function HealthBanner() {
 
   if (!health || dismissed) return null;
 
+  if (health.immich?.error === 'not configured') {
+    if (view === 'browse-content' || view === 'browse-list') return null;
+    return (
+      <div role="status" className={`${NOTE} flex flex-wrap items-center gap-x-3 gap-y-2`}>
+        <span>Connect your Immich library first.</span>
+        <button type="button" className="rounded-full bg-accent px-3.5 py-1.5 text-[13px] font-medium text-bg" onClick={() => dispatch({ type: 'OPEN_CONNECTION_MODAL' })}>
+          Connect Immich
+        </button>
+      </div>
+    );
+  }
+
   // Categorise findings.
   const blockers: Blocker[] = [];
   const warnings: string[] = [];
@@ -46,9 +62,7 @@ export function HealthBanner() {
     blockers.push({
       text:
         `Immich unreachable${health.immich.error ? ` — ${health.immich.error}` : ''}. ` +
-        (health.immich.error === 'not configured'
-          ? 'Enter your Immich URL and API key to get started.'
-          : 'Check that Immich is up and the URL is right.'),
+        'Check that Immich is up and the URL is right.',
       fixConnection: true,
     });
   }
@@ -62,11 +76,8 @@ export function HealthBanner() {
       fixConnection: true,
     });
   }
-  if (health.bioclip?.weights_present === false) {
-    warnings.push(
-      'BioCLIP-2 weights not downloaded yet — the first pipeline run will fetch them ' +
-      `(expected under ${health.bioclip.cache_path ?? '~/.cache/huggingface'}).`,
-    );
+  if (health.bioclip?.weights_present === false && view === 'run') {
+    warnings.push('The first scan downloads the plant model (BioCLIP-2, about 4.3 GB). It is kept for later scans.');
   }
 
   if (blockers.length === 0 && warnings.length === 0) return null;
@@ -79,7 +90,7 @@ export function HealthBanner() {
       className={
         isRed
           ? 'm-3 p-3 rounded-md border border-score-red/60 bg-score-red/10 text-score-red text-[13px]'
-          : 'm-3 p-3 rounded-md border border-[#aa8] bg-[#2a2414] text-[#fdc] text-[13px]'
+          : NOTE
       }
     >
       <div className="flex items-start gap-2">
@@ -87,9 +98,7 @@ export function HealthBanner() {
           {isRed ? '⚠' : 'ⓘ'}
         </span>
         <div className="flex-1 min-w-0">
-          <strong className="block mb-1">
-            {isRed ? 'Configuration problem' : 'Heads up'}
-          </strong>
+          {isRed && <strong className="block mb-1">Configuration problem</strong>}
           <ul className="m-0 p-0 list-none space-y-1">
             {blockers.map((b, i) => (
               <li key={i} className="flex items-center gap-2 flex-wrap">

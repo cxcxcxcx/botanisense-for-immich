@@ -5,7 +5,7 @@
 //
 //   node scripts/screenshots.mjs                         # shots from scripts/screenshots.json
 //   node scripts/screenshots.mjs --base http://127.0.0.1:8765 --out docs/images
-//   node scripts/screenshots.mjs --only browse-clusters
+//   node scripts/screenshots.mjs --only plants
 //   node scripts/screenshots.mjs --shot 'tulips=/?cluster_id=2#browse/content'
 //
 // Each shot in the spec: { name, path, width?, height?, scale?, quality?,

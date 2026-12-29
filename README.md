@@ -10,26 +10,34 @@
 [![Immich compat ≥ 1.111](https://img.shields.io/badge/Immich-%E2%89%A5%201.111-blue)](https://immich.app)
 [![Python ≥ 3.10](https://img.shields.io/badge/Python-%E2%89%A5%203.10-blue)](https://www.python.org)
 
-![Cluster cards: a grid of plant groups named Acer, Camellia, Garden tulip, Prunus, Rhododendron, Rosa, Wisteria, Lavender, Bigleaf hydrangea…](docs/images/browse-clusters.jpg)
+![Every plant in the library as a wall of photos: Acer, Camellia, Garden tulip, Wisteria, Lavender, California poppy, China rose…](docs/images/plants.jpg)
 
 A self-hosted companion to [Immich](https://immich.app): it finds the
-plant photos in your library, boxes every plant in them (a balcony of
-pots gives one box per pot), suggests a species for each with
-[BioCLIP-2](https://arxiv.org/abs/2311.18803), and groups similar
-plants into auto-named **cluster cards** — each cover is the most
-representative *person-free* photo in the group. Species names are
-suggestions: common plants usually come out right at the genus level,
-cultivars and look-alikes often don't.
+plant photos in your library, boxes every plant in them (a table of
+pots gives one box per pot), and groups similar plants together.
+[BioCLIP-2](https://arxiv.org/abs/2311.18803) suggests a name for each.
+Names are suggestions: common plants usually come out right at the genus
+level, cultivars and look-alikes often don't. Finding similar photos
+works better than naming, so the app leads with it.
 
-Click a card for its photo grid — every image tagged with the top
-species prediction and confidence, with a strip of related clusters
-on top:
+**Pick a plant in a photo** and see the photos in your library that look
+like it, then what it could be:
 
-![Inside the Common Sunflower cluster: sunflower photos with a box around each plant, confidence scores, and a strip of related clusters](docs/images/cluster-grid.jpg)
+![A table of potted succulents with a box around each one. The picked plant's look-alikes from the library and its suggested names are listed on the right](docs/images/photo.jpg)
 
-The same browse levels exist for **species, genus, and family**, plus
-a map of where you took them, a global search, and smart-album sync
-back to Immich.
+**Each plant has its own page**: when in the year you photograph it,
+where, and what looks similar:
+
+![The page of a cholla cactus: three large photos, a chart of photos per month, a map, and a row of similar plants](docs/images/plant-page.jpg)
+
+**The Plants page changes with the season**, and shows what you
+photographed around this day in earlier years:
+
+![Plants photographed most in late December, and a row of photos from around this day, one per year](docs/images/home.jpg)
+
+There is also a map of where you took them, search, browsing by species,
+genus and family, and smart-album sync back to Immich. All of this runs
+on your own machine, without an account.
 
 ---
 
@@ -52,7 +60,7 @@ docker compose up --build -d
 No `.env`, no config files. The Immich URL + API key you enter are
 stored in the app's database (`./data/`) and take effect immediately;
 you can change them any time via **Fix connection** in the health
-banner or the **Edit** link on the Run page → Sync to IMMICH section.
+banner or the **Edit** link on the Run page → Sync to Immich section.
 
 Don't want to build locally? Uncomment the `image:` line in
 `compose.yml` to pull the prebuilt image from GHCR instead
@@ -164,6 +172,10 @@ scripts/macos/install_launchd.sh --uninstall   # stop + remove
   understanding tool, not recommended over zero-shot (it is less
   accurate in the current setup and memory-hungry); see
   [KNN reclassification](#knn-reclassification-debug-tool-not-recommended).
+- **Plant diary (optional).** Connect a
+  [BotaniSense](https://botanisense.app) account to keep a diary of one
+  plant over the years, here and on your phone — see
+  [Plant diary](#plant-diary-optional).
 - **Immich album sync.** Sync photos matching a Plantae or Fungi
   threshold as smart albums, with or without people. (Per-cluster
   albums were removed in 0.2.0; ones an older version created can
@@ -211,6 +223,38 @@ writes only `location_guesses` in the local SQLite DB — `assets.*` and
 Immich are never modified, a real EXIF fix always wins, and **Clear**
 (or `--clear`) removes every guess. Inferred markers are amber on the
 map; the place sheet marks each inferred photo with a small amber dot.
+
+### Plant diary (optional)
+
+[BotaniSense](https://botanisense.app) is a free plant diary app by the
+same author. Connect an account on the **Diary** tab and you can
+
+- read your diaries next to your library, each diary photo linked to its
+  original in Immich;
+- search the library for more photos of a diary's plant;
+- add photos from the library to a diary, or start a new one with them.
+
+You don't need it for anything else, and until you press **Connect** the
+app makes no request to BotaniSense. What happens once you do:
+
+- You sign in on botanisense.app with Google or Apple. This app never sees
+  your password.
+- Only photos you add to a diary are uploaded: a preview-size copy with
+  its file name, date, **location**, and suggested names. When you
+  add several at once, photos with people are skipped. Cloud
+  identification runs only if you tick it.
+- Uploaded photos are covered by the
+  [BotaniSense privacy policy](https://botanisense.app/privacy-policy.html),
+  which allows using them to improve its models.
+- **Disconnect** is in the account menu on the Diary tab. Photos already
+  added stay in your diary until you delete them there.
+
+Diary photos are matched to Immich by capture time and file name. On the
+author's 400 diary photos that found the exact original for about 94%;
+most mismatches were another frame of the same burst.
+
+To build an image without any of this, use
+`docker compose build --build-arg VITE_BOTANISENSE_ENABLED=0`.
 
 ---
 
@@ -395,7 +439,8 @@ status, logs) is fetched per-component, with one SSE connection
 - **Tested against Immich ≥ 1.111.** Earlier versions may lack
   `/api/search/smart` and the album endpoints this app depends on.
 - **No telemetry.** The app phones home to nobody — no update checks,
-  no analytics, no crash reporting.
+  no analytics, no crash reporting. Your browser loads map tiles from
+  OpenStreetMap, and talks to BotaniSense only after you connect it.
 
 ---
 
@@ -403,9 +448,6 @@ status, logs) is fetched per-component, with one SSE connection
 
 Where BotaniSense is headed (direction, not a commitment or timeline):
 
-- **BotaniSense app and cloud sync.** An optional companion app that
-  can sync your photos to the cloud and unlock more powerful
-  cloud-side features — see [botanisense.app](https://botanisense.app).
 - **A smaller, faster model.** Plant identification without the
   multi-gigabyte disk and memory footprint and long initial waits —
   quicker to set up and light enough to run on phones and small devices.
